@@ -15,7 +15,7 @@ export default async function LoginPage() {
   const githubEnabled = githubConfigured()
   return (
     <Suspense fallback={<AuthFallback />}>
-      <LoginForm githubEnabled={githubEnabled} registerEnabled={registrationOpen() && (githubEnabled || mailConfigured())} />
+      <LoginForm githubEnabled={githubEnabled} registerEnabled={registrationOpen() && (githubEnabled || mailConfigured())} resetEnabled={mailConfigured()} />
     </Suspense>
   )
 }

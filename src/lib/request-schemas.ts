@@ -56,13 +56,23 @@ export const createUserBody = z.object(userFields)
 /** tenantRole 由路由按治理规则校验并返回稳定错误码 */
 export const updateUserBody = z.object({ ...userFields, previousRoleIds: idList('原有角色'), tenantRole: z.unknown().optional() })
 
+const newPassword = z.string({ error: '密码必填' })
+  .min(MIN_PASSWORD_LENGTH, `密码至少 ${MIN_PASSWORD_LENGTH} 位`)
+  .max(MAX_PASSWORD_LENGTH, `密码不能超过 ${MAX_PASSWORD_LENGTH} 个字符`)
+
 export const registerBody = z.object({
   csrfToken: z.string({ error: '请求无效' }),
   token: z.string({ error: '链接无效' }),
   name: requiredText('姓名'),
-  password: z.string({ error: '密码必填' })
-    .min(MIN_PASSWORD_LENGTH, `密码至少 ${MIN_PASSWORD_LENGTH} 位`)
-    .max(MAX_PASSWORD_LENGTH, `密码不能超过 ${MAX_PASSWORD_LENGTH} 个字符`),
+  password: newPassword,
+})
+
+export const resetPasswordBody = z.object({
+  csrfToken: z.string({ error: '请求无效' }),
+  token: z.string({ error: '链接无效' }),
+  password: newPassword,
+  /** 动态码或备份码；账号开启了两步验证时必填 */
+  code: z.string({ error: '请求无效' }).max(64, '验证失败').optional(),
 })
 
 export const systemConfigBody = z.object({

@@ -62,8 +62,11 @@ const withAuth = auth((req) => {
   if (pathname.startsWith('/.well-known') || pathname === '/api/health' || pathname === '/api/cron/logout-notices') {
     return NextResponse.next()
   }
-  // 恢复、注册和退出页面供未登录的用户使用；恢复和注册由邮件链接中的一次性凭据保护，退出页自行判断会话
-  if (pathname.startsWith('/docs') || pathname === '/recover/mfa' || pathname === '/register' || pathname === '/logout') {
+  // 恢复、注册、重设密码和退出页面供未登录的用户使用；前三者由邮件链接中的一次性凭据保护，退出页自行判断会话
+  if (
+    pathname.startsWith('/docs') || pathname === '/recover/mfa' || pathname === '/register' ||
+    pathname === '/reset-password' || pathname === '/logout'
+  ) {
     return NextResponse.next()
   }
   if (
