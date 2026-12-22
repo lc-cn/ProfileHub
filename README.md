@@ -81,7 +81,7 @@ pnpm start
 
 在管理界面为业务应用登记客户端与完整回调地址。业务网站只持有自己的客户端凭据，通过 JWKS 获取公钥，不持有 ProfileHub 的 RSA 私钥。
 
-监控可探测 `/api/health`：数据库结构和签名密钥都可用时返回 200，否则返回 503。
+监控可探测 `/api/health`：数据库结构、签名密钥和限流 pepper 都可用时返回 200，否则返回 503。
 
 ### 升级到包含迁移 010 的版本
 
@@ -92,6 +92,17 @@ pnpm run db:apply-sql sql/migrations/010_multi_project.sql
 pnpm run tenants:bootstrap           # 预览缺少控制台权限的组织
 pnpm run tenants:bootstrap --apply   # 为这些组织的 owner 补齐权限
 ```
+
+迁移前已被平台暂停或归档的组织没有平台锁，owner 仍可自行解除。请由平台管理员查出这些组织，确认后逐个补锁：
+
+```sql
+SELECT "id", "name", "suspendedAt", "archivedAt" FROM "Tenant"
+WHERE ("suspendedAt" IS NOT NULL OR "archivedAt" IS NOT NULL) AND "platformLockedAt" IS NULL;
+
+UPDATE "Tenant" SET "platformLockedAt" = CURRENT_TIMESTAMP WHERE "id" = '<确认由平台处置的组织 id>';
+```
+
+部署后确认 `/api/health` 返回 200；`RATE_LIMIT_PEPPER` 缺失或格式不对时登录限流不会生效，该接口会返回 503。项目尚未接入邮件发送，MFA 恢复链接默认也不写入日志，因此丢失第二因子的用户无法自助恢复；请提醒用户保存备份码。
 
 部署后可通过 `/docs` 和 `/docs/oauth2` 查看无需登录的接入文档。
 

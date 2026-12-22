@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { auth } from '@/auth'
 import { createApplication, isUniqueConstraintError, listApplications } from '@/lib/data-access'
+import { CONSOLE_APPLICATION_CODE } from '@/lib/console-bootstrap'
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
 import { applicationBody, parseJsonBody } from '@/lib/request-schemas'
@@ -33,6 +34,9 @@ export async function POST(request: NextRequest) {
     if (parsed.response) return parsed.response
     const body = parsed.data
     const { name, code, description, status } = body
+    if (code === CONSOLE_APPLICATION_CODE) {
+      return NextResponse.json({ error: '该应用编码为系统保留' }, { status: 400 })
+    }
     const app = await createApplication({
       tenantId: tenantRes,
       name,

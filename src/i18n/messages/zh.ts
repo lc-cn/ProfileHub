@@ -153,7 +153,7 @@ export const zh = {
     editTitle: "编辑成员账号与访问权限",
     assignRoles: "当前组织的业务角色",
     noRoles: '暂无角色',
-    deleteConfirm: "将 {{name}} 移出当前组织？其在本组织的成员身份与业务角色将被移除；如果没有加入其他组织，账号也会被永久删除。",
+    deleteConfirm: "将 {{name}} 移出当前组织？其在本组织的成员身份与业务角色将被移除，账号本身会保留，之后仍可登录对所有用户开放的应用，也可以重新邀请加入。",
     fetchFail: '获取用户列表失败',
     updated: '用户已更新',
     created: '用户已创建',

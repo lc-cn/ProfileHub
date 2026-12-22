@@ -155,7 +155,7 @@ export const en: Messages = {
     editTitle: "Edit account and access",
     assignRoles: "Access roles in this organization",
     noRoles: 'No roles available',
-    deleteConfirm: "Remove {{name}} from this organization? Membership and access roles here will be removed. If they belong to no other organization, their account will also be permanently deleted.",
+    deleteConfirm: "Remove {{name}} from this organization? Membership and access roles here will be removed. Their account is kept: they can still sign in to apps open to all users, and you can invite them back.",
     fetchFail: 'Failed to load users',
     updated: 'User updated',
     created: 'User created',

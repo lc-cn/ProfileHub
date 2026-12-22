@@ -69,7 +69,8 @@ JWKS 响应允许缓存 1 小时，因此先发布新公钥，再切换签名：
 | `permissions` scope | 可选。UserInfo 和自省返回 `permissions`（用户在**本应用**下的权限码）与 `roles`（授予这些权限的角色名）。不写入 ID Token，重新读取 UserInfo 即得到最新值。 |
 | 更换 Secret | 可让旧 Secret 继续有效 24 小时或 7 天，便于不停机切换。Secret 已泄露时选择立即失效。 |
 
-- 用 `(iss, sub)` 作为用户的唯一标识。`sub` 是稳定的 ProfileHub 用户 ID；邮箱可能变更，且 `email_verified` 为 false 时不能当作已验证。
+- 用 `(iss, sub)` 作为用户的唯一标识。`sub` 是稳定的 ProfileHub 用户 ID；用户被移出组织后账号保留，`sub` 不变。
+- 邮箱只用于展示和联系。组织管理员可以用任意邮箱创建账号，`email_verified` 为 false 时邮箱归属未经验证，**不得按邮箱匹配、合并已有账号或授予权限**。
 - 回调地址须为 https，本机地址可用 http，原生应用可用 `com.example.app:/callback` 形式的私有协议；不支持通配符和 `#`。
 - `OIDC_EXTRA_REDIRECT_URIS`、`OIDC_EXTRA_POST_LOGOUT_REDIRECT_URIS` 中的条目请写成 `client_id|uri`，只对该客户端生效。不带前缀的旧写法对所有客户端生效，接入多个项目时应避免使用。
 - 浏览器内的公开客户端（PKCE）可以跨域访问 Discovery、JWKS、Token、UserInfo 和 Revoke 端点。

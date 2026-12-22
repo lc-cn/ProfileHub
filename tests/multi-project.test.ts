@@ -183,6 +183,17 @@ test('a project permission that reuses a console code grants nothing in the cons
   assert.deepEqual([owner.permissions, owner.roles], [[], []])
 })
 
+test('the console application cannot be renamed away, deleted or impersonated', async () => {
+  const p = await createProject('reserved')
+  const app = (await one(`SELECT "id" FROM "Application" WHERE "tenantId" = ? AND "code" = 'rbac-admin'`, [p.tenantId]))!
+  const id = String(app.id)
+  assert.equal((await application.PUT(json('PUT', { name: 'Console', code: 'renamed' }), ctx(id))).status, 403)
+  assert.equal((await application.DELETE(json('DELETE'), ctx(id))).status, 403)
+  assert.equal((await application.PUT(json('PUT', { name: 'Console', code: 'rbac-admin' }), ctx(id))).status, 200)
+  assert.equal((await applications.POST(json('POST', { name: 'Fake', code: 'rbac-admin' }))).status, 400)
+  assert.equal((await application.PUT(json('PUT', { name: 'Shop', code: 'rbac-admin' }), ctx(p.appId))).status, 403)
+})
+
 test('an organization admin edits roles of a shared account but not its global identity', async () => {
   const p = await createProject('shared')
   await q(`INSERT INTO "UserTenant" ("userId","tenantId","tenantRole") VALUES ('bob',?,'member'),('bob','tenant_default','member'),('carol',?,'member')`, [p.tenantId, p.tenantId])
@@ -355,12 +366,15 @@ test('second-factor attempts are limited per user and codes work once', async ()
   assert.equal((await attempt(bad, '192.0.2.99')).status, 429)
 })
 
-test('health reports readiness without details', async () => {
-  assert.deepEqual(await (await health()).json(), { status: 'ok', checks: { database: 'ok', oidc: 'ok' } })
+test('health reports readiness without details', async (t) => {
+  assert.deepEqual(await (await health()).json(), { status: 'ok', checks: { database: 'ok', oidc: 'ok', rateLimit: 'ok' } })
   delete process.env.OAUTH_RSA_PRIVATE_KEY_PEM
+  const pepper = process.env.RATE_LIMIT_PEPPER
+  process.env.RATE_LIMIT_PEPPER = 'not-hex'
+  t.after(() => { process.env.RATE_LIMIT_PEPPER = pepper })
   const failing = await health()
   assert.equal(failing.status, 503)
-  assert.deepEqual(await failing.json(), { status: 'error', checks: { database: 'ok', oidc: 'error' } })
+  assert.deepEqual(await failing.json(), { status: 'error', checks: { database: 'ok', oidc: 'error', rateLimit: 'error' } })
 })
 
 test('migration 010 brings an existing database to the current schema', async () => {

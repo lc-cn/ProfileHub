@@ -54,7 +54,7 @@ export async function POST(request: NextRequest) {
   } catch (error: unknown) {
     console.error(error)
     if (isUniqueConstraintError(error)) {
-      return NextResponse.json({ error: '邮箱已存在' }, { status: 400 })
+      return NextResponse.json({ error: '该邮箱已有账号，请改用邀请让对方加入' }, { status: 400 })
     }
     return NextResponse.json({ error: '创建用户失败' }, { status: 500 })
   }

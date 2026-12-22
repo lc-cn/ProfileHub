@@ -95,10 +95,11 @@ test('confirming ownership invalidates other pending requests from the old owner
   assert.deepEqual(owners.rows.map(row => row.userId), ['recipient'])
 })
 
-test('member removal retains accounts with other memberships but deletes the last-membership account', async () => {
+test('member removal always keeps the account, even after the last membership is removed', async () => {
   await db.execute(`INSERT INTO "UserTenant" ("userId","tenantId","tenantRole") VALUES ('member','other','member')`)
   await removeUserFromTenant('tenant_default', 'member')
   assert.equal((await db.execute(`SELECT id FROM "User" WHERE id='member'`)).rows.length, 1)
   await removeUserFromTenant('other', 'member')
-  assert.equal((await db.execute(`SELECT id FROM "User" WHERE id='member'`)).rows.length, 0)
+  assert.equal((await db.execute(`SELECT id FROM "User" WHERE id='member'`)).rows.length, 1)
+  assert.equal((await db.execute(`SELECT 1 FROM "UserTenant" WHERE "userId"='member'`)).rows.length, 0)
 })

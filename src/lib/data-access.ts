@@ -1048,7 +1048,10 @@ export async function updateUser(
   return user ? { ok: true, user } : { ok: false, error: 'not_found' }
 }
 
-/** 从当前租户移除成员；若无任何租户归属则删除账号行（平台管理员账号始终保留） */
+/**
+ * 从当前租户移除成员。账号始终保留，即使不再属于任何组织：
+ * `sub` 不变，重新加入后已接入项目的数据仍能对应。彻底删除账号由本人注销完成。
+ */
 export async function removeUserFromTenant(tenantId: string, userId: string) {
   await withWriteTx(async (tx) => {
     await tx.execute({
@@ -1058,11 +1061,6 @@ export async function removeUserFromTenant(tenantId: string, userId: string) {
     await tx.execute({
       sql: `DELETE FROM "UserTenant" WHERE "userId" = ? AND "tenantId" = ?`,
       args: [userId, tenantId],
-    })
-    await tx.execute({
-      sql: `DELETE FROM "User" WHERE "id" = ? AND "isPlatformAdmin" = 0
-            AND NOT EXISTS (SELECT 1 FROM "UserTenant" WHERE "userId" = ?)`,
-      args: [userId, userId],
     })
   })
 }
