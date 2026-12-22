@@ -25,8 +25,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     const allowed = forbidPlatformTenantUnarchive(parsed.patch)
     if (!allowed.ok) return NextResponse.json({ error: allowed.error }, { status: allowed.status })
 
-    const ok = await setTenantLifecycleFields(tenantId, allowed.patch)
-    if (ok === null) return NextResponse.json({ error: '租户不存在' }, { status: 404 })
+    const result = await setTenantLifecycleFields(tenantId, allowed.patch, 'platform')
+    if (result === 'not_found') return NextResponse.json({ error: '租户不存在' }, { status: 404 })
     return NextResponse.json({ ok: true })
   } catch (e) {
     console.error(e)

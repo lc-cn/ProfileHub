@@ -4,8 +4,8 @@ import { getOAuthIssuer } from '@/lib/oauth2/issuer'
 import { readOAuthForm } from '@/lib/oauth2/request'
 import { getServerAuthSession } from '@/lib/session'
 import { clampAuthorizationCodeTtlMinutes, insertAuthorizationCode } from '@/lib/oauth2/store'
+import { tokenIssuanceDenied } from '@/lib/oauth2/client-access'
 import { oauthErrRedirect, validateAuthorizeSearchParams } from '@/lib/oauth2/validate-authorize'
-import { tenantArchivedBlocksOAuthIssuance } from '@/lib/tenant-lifecycle'
 
 /**
  * 用户同意 / 拒绝授权后签发授权码（RFC 6749）。
@@ -55,11 +55,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'invalid_request', error_description: '无效 action' }, { status: 400 })
   }
 
-  if (client.applicationTenantId) {
-    if (await tenantArchivedBlocksOAuthIssuance(client.applicationTenantId)) {
-      return oauthErrRedirect(redirectUri, 'access_denied', '租户已归档，无法签发新的授权', state)
-    }
-  }
+  const denied = await tokenIssuanceDenied(client, session.user.id)
+  if (denied) return oauthErrRedirect(redirectUri, 'access_denied', denied, state)
 
   const code = randomBytes(32).toString('base64url')
   const mins = clampAuthorizationCodeTtlMinutes(client)

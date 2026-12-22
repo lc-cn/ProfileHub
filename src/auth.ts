@@ -1,13 +1,15 @@
 import { SESSION_MAX_AGE_SECONDS } from '@/lib/session-policy'
-import NextAuth from 'next-auth'
+import NextAuth, { CredentialsSignin } from 'next-auth'
 import type { NextAuthConfig } from 'next-auth'
 import { encode as defaultEncode } from 'next-auth/jwt'
 import Credentials from 'next-auth/providers/credentials'
 import {
   findUserByEmail,
+  getUserByIdGlobal,
   getUserTenantMembership,
   listTenantPermissionCodesForUser,
   resolveJwtTenantClaims,
+  upgradePlaintextPassword,
 } from '@/lib/data-access'
 import type { TenantRole } from '@/lib/data-access'
 import {
@@ -15,10 +17,17 @@ import {
   readTenantPermissionCodesFromToken,
   type TenantClaimsState,
 } from '@/lib/auth-token-mutations'
+import { clientIpFromHeaders } from '@/lib/client-ip'
+import { failureLimitExceeded, passwordFailureLimits, recordFailure } from '@/lib/failure-limit'
 import { verifyStoredPassword } from '@/lib/password'
 import { LibsqlAdapter } from '@/lib/next-auth-libsql-adapter'
 import { getAuthSecret } from '@/lib/auth-secret'
-import { getUserCredentialVersion, getUserMfaRow } from '@/lib/security-data-access'
+import { getSessionAccountState, getUserCredentialVersion, getUserMfaRow } from '@/lib/security-data-access'
+
+/** 错误码会传到登录页，用于区分“尝试过多”和“密码错误” */
+class TooManyAttempts extends CredentialsSignin {
+  code = 'too_many_attempts'
+}
 
 const providers: NextAuthConfig['providers'] = [
   Credentials({
@@ -28,14 +37,20 @@ const providers: NextAuthConfig['providers'] = [
       email: { label: 'Email', type: 'email' },
       password: { label: 'Password', type: 'password' },
     },
-    async authorize(credentials) {
+    async authorize(credentials, request) {
       const email = typeof credentials?.email === 'string' ? credentials.email.trim() : ''
       const password = typeof credentials?.password === 'string' ? credentials.password : ''
       if (!email || !password) return null
 
+      const limits = passwordFailureLimits(email, clientIpFromHeaders(request.headers))
+      if ((await failureLimitExceeded(limits)) != null) throw new TooManyAttempts()
+
       const user = await findUserByEmail(email)
-      if (!user?.password || !verifyStoredPassword(user.password, password)) return null
-      if (!user.status) return null
+      if (!user?.password || !user.status || !verifyStoredPassword(user.password, password)) {
+        await recordFailure(limits)
+        return null
+      }
+      await upgradePlaintextPassword(user.id, user.password, password)
 
       const profileImage = user.image ?? user.avatar ?? undefined
       const mfaRow = await getUserMfaRow(user.id)
@@ -79,7 +94,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   callbacks: {
     async redirect({ url, baseUrl }) {
       if (url.startsWith('/')) return `${baseUrl}${url}`
-      if (url.startsWith(baseUrl)) return url
       try {
         const u = new URL(url)
         const b = new URL(baseUrl)
@@ -113,12 +127,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         }
       }
       if (token.sub && !user?.id) {
-        const dbV = await getUserCredentialVersion(String(token.sub))
+        // 每次读取会话都以数据库为准：账号被删除、停用、改密后旧会话立即失效，平台管理员身份实时生效
+        const account = await getSessionAccountState(String(token.sub))
+        if (!account?.active) return null
         if (token.credentialVersion === undefined) {
-          token.credentialVersion = dbV
-        } else if (token.credentialVersion !== dbV) {
+          token.credentialVersion = account.credentialVersion
+        } else if (token.credentialVersion !== account.credentialVersion) {
           return null
         }
+        token.isPlatformAdmin = account.isPlatformAdmin
         // 兼容升级前签发的 JWT：旧 token 没有 `tenantPermissionCodes` 字段，此处按需懒填一次，
         // 避免老会话进入控制台后侧栏与守卫认为「无权限」（与 #11 配合）。
         const tid = typeof token.currentTenantId === 'string' ? token.currentTenantId : null
@@ -134,15 +151,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         }
       }
       if (trigger === 'update' && session && typeof session === 'object') {
-        const s = session as {
-          name?: string | null
-          email?: string | null
-          image?: string | null
-          currentTenantId?: string | null
+        const s = session as { currentTenantId?: string | null }
+        // 客户端只能触发刷新，资料一律取自数据库，不采信提交的内容
+        const profile = token.sub ? await getUserByIdGlobal(String(token.sub)) : null
+        if (profile) {
+          token.name = profile.name
+          token.email = profile.email
+          token.picture = profile.image ?? profile.avatar ?? undefined
         }
-        if ('name' in s) token.name = s.name ?? undefined
-        if ('email' in s) token.email = s.email ?? undefined
-        if ('image' in s) token.picture = s.image ?? undefined
         if ('currentTenantId' in s && token.sub) {
           const userId = String(token.sub)
           const before: TenantClaimsState = {

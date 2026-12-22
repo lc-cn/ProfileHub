@@ -1,29 +1,27 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { verifyAuthenticationResponse } from '@simplewebauthn/server'
 import type { AuthenticationResponseJSON } from '@simplewebauthn/types'
+import { clientIpFromHeaders } from '@/lib/client-ip'
 import { verifyAuthCsrf } from '@/lib/auth-csrf'
 import { sessionCookieSecure } from '@/lib/auth-cookie'
 import { buildSessionJwtClaims } from '@/lib/auth-token-build'
 import { requireMfaPendingSession } from '@/lib/mfa-session-gate'
 import { hashBackupCode, normalizeBackupCodeInput } from '@/lib/mfa-backup-codes'
-import { verifyTotp } from '@/lib/mfa-totp'
+import { matchTotpStep } from '@/lib/mfa-totp'
 import { openSecret } from '@/lib/secrets-aead'
 import { SESSION_MAX_AGE, clearSessionCookieOnResponse, setSessionTokenOnResponse } from '@/lib/session-cookie-set'
 import {
+  claimTotpStep,
+  clearMfaAttempts,
   consumeWebAuthnChallenge,
   getUserMfaRow,
   getWebAuthnCredentialByCredentialId,
   mfaFailIncrementAndCheckRevoke,
+  reserveMfaAttempt,
   tryConsumeBackupCode,
   updateWebAuthnCredentialCounter,
 } from '@/lib/security-data-access'
 import { getWebAuthnExpectedOrigin, getWebAuthnRpId } from '@/lib/webauthn-rp'
-
-function clientIp(req: NextRequest): string {
-  const x = req.headers.get('x-forwarded-for')
-  if (x) return x.split(',')[0]?.trim() || 'unknown'
-  return req.headers.get('x-real-ip')?.trim() || 'unknown'
-}
 
 export async function POST(req: NextRequest) {
   try {
@@ -51,15 +49,19 @@ export async function POST(req: NextRequest) {
 
     const secure = sessionCookieSecure(req)
     const nowSec = Math.floor(Date.now() / 1000)
-    const ip = clientIp(req)
+    const ip = clientIpFromHeaders(req.headers)
 
     async function onFail(): Promise<NextResponse> {
-      const { revoke } = await mfaFailIncrementAndCheckRevoke({ userId, clientIp: ip, nowSec })
+      const { revoke } = await mfaFailIncrementAndCheckRevoke({ clientIp: ip, nowSec })
       const res = NextResponse.json({ error: '验证失败' }, { status: 400 })
       if (revoke) {
         clearSessionCookieOnResponse(res, secure)
       }
       return res
+    }
+
+    if (!(await reserveMfaAttempt(userId, nowSec))) {
+      return NextResponse.json({ error: '验证失败次数过多，请 10 分钟后再试' }, { status: 429 })
     }
 
     let ok = false
@@ -69,7 +71,8 @@ export async function POST(req: NextRequest) {
       if (!mfaRow.totpSecretEnc) return onFail()
       try {
         const secret = openSecret(mfaRow.totpSecretEnc, `user:${userId}:totp`)
-        ok = verifyTotp(secret, code)
+        const step = matchTotpStep(secret, code)
+        ok = step != null && (await claimTotpStep(userId, step))
       } catch {
         ok = false
       }
@@ -124,6 +127,7 @@ export async function POST(req: NextRequest) {
       return onFail()
     }
 
+    await clearMfaAttempts(userId)
     const claims = await buildSessionJwtClaims(userId)
     const res = NextResponse.json({ ok: true })
     await setSessionTokenOnResponse(res, claims, { secure, maxAgeSec: SESSION_MAX_AGE })

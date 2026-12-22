@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerAuthSession } from '@/lib/session'
-import { validateAuthorizeSearchParams } from '@/lib/oauth2/validate-authorize'
+import { userMayAccessClient } from '@/lib/oauth2/client-access'
+import { oauthErrRedirect, validateAuthorizeSearchParams } from '@/lib/oauth2/validate-authorize'
 
 /**
  * OAuth2 授权端点（授权码模式）。
@@ -21,6 +22,11 @@ export async function GET(req: NextRequest) {
     const mfa = new URL('/mfa', req.nextUrl.origin)
     mfa.searchParams.set('callbackUrl', `${req.nextUrl.pathname}${req.nextUrl.search}`)
     return NextResponse.redirect(mfa)
+  }
+
+  const { client, redirectUri, state } = validated.data
+  if (!(await userMayAccessClient(client, session.user.id))) {
+    return oauthErrRedirect(redirectUri, 'access_denied', '当前账号不在该应用允许登录的组织内', state)
   }
 
   const consent = new URL('/oauth/consent', req.nextUrl.origin)

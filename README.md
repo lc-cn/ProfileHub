@@ -81,6 +81,45 @@ pnpm start
 
 在管理界面为业务应用登记客户端与完整回调地址。业务网站只持有自己的客户端凭据，通过 JWKS 获取公钥，不持有 ProfileHub 的 RSA 私钥。
 
+监控可探测 `/api/health`：数据库结构、签名密钥和限流 pepper 都可用时返回 200，否则返回 503。
+
+### 部署清单
+
+**自动完成（Vercel）**：合并到 `main` 后，生产部署会先构建，再运行 `pnpm run db:deploy`，全部成功才切换到新版本。它会：
+
+- 执行 `sql/migrations/` 中 010 及以后、尚未执行的迁移，并记录在 `SchemaMigration` 表；空数据库则直接按 `schema.sql` 建表。
+- 为没有控制台权限的旧组织补齐权限，并授予其负责人。
+
+重复部署会跳过已完成的步骤，预览部署不改动数据库。`DATABASE_URL` 与 `DATABASE_AUTH_TOKEN` 须在 Vercel 的生产环境中可用于构建。其他部署方式请在启动新版本前运行 `pnpm run db:deploy`。
+
+**部署后检查**：
+
+- [ ] 打开 `/api/health`，确认返回 200。`RATE_LIMIT_PEPPER` 缺失或格式不对时登录限流不会生效，该接口会返回 503。
+- [ ] 如果部署日志提示有暂停或归档的组织没有平台锁，由平台管理员按下文补锁。
+
+**首次升级到迁移 010 时的注意事项**
+
+**不要直接回滚到迁移 010 之前的版本。** 部署已为旧组织的负责人补齐控制台权限，而旧版本缺少本次加入的权限和账号保护。出现问题请向前修复；必须回滚时，先撤掉这次补上的授权（旧组织的“超级管理员”角色分配）。
+
+迁移前已被平台暂停或归档的组织没有平台锁，owner 仍可自行解除。请由平台管理员查出这些组织，确认后逐个补锁：
+
+```sql
+SELECT "id", "name", "suspendedAt", "archivedAt" FROM "Tenant"
+WHERE ("suspendedAt" IS NOT NULL OR "archivedAt" IS NOT NULL) AND "platformLockedAt" IS NULL;
+
+UPDATE "Tenant" SET "platformLockedAt" = CURRENT_TIMESTAMP WHERE "id" = '<确认由平台处置的组织 id>';
+```
+
+升级前已有的账号默认由本人管理，组织管理员不能替他们改邮箱、密码或停用账号。若某个账号确实由组织创建并管理，请由平台管理员确认后逐个补写归属，不要批量回填，因为其中可能有通过邀请加入的人：
+
+```sql
+UPDATE "User" SET "managedByTenantId" = '<组织 id>' WHERE "id" = '<确认归该组织管理的用户 id>';
+```
+
+所有组织都补齐控制台权限后，应在后续版本移除“组织没有控制台应用时沿用旧权限规则”的兼容逻辑（`CONSOLE_PERMISSION_SCOPE`）。
+
+项目尚未接入邮件发送，MFA 恢复链接默认也不写入日志，因此丢失第二因子的用户无法自助恢复；请提醒用户保存备份码。
+
 部署后可通过 `/docs` 和 `/docs/oauth2` 查看无需登录的接入文档。
 
 ## 协议范围
@@ -89,7 +128,7 @@ pnpm start
 - OIDC 必须配置 RSA，缺失或无效时不会降级为未验证的身份流程。
 - 吊销针对 Refresh Token；已签发的 JWT Access Token 不支持即时吊销。
 - RP 发起退出会清理本应用与 IdP 的对应会话流程，不提供所有业务网站的全局单点退出。
-- 当前采用单个 RSA 签名密钥，尚无自动轮换及旧公钥重叠窗口。
+- RSA 签名密钥支持新旧公钥并存，可手动平滑更换；不会自动轮换。
 - 尚未实现动态客户端注册、`client_credentials`、设备授权、`private_key_jwt` 或 SAML，也不宣称通过 OIDC 一致性认证。
 
 完整行为、兼容性验证及限制见 [OAuth / Better Auth 文档](docs/oauth-better-auth.md)。
@@ -104,6 +143,8 @@ pnpm start
 | `pnpm lint` | ESLint 检查 |
 | `pnpm test` | 单元与协议测试 |
 | `pnpm test:oauth` | OAuth 服务端测试 |
+| `pnpm db:deploy` | 执行未完成的迁移并补齐控制台权限（部署时自动运行） |
+| `pnpm tenants:bootstrap` | 为已有组织补齐控制台权限（默认仅预览） |
 
 核心代码位于 `src/lib/oauth2/`（协议）、`src/lib/data-access.ts`（数据访问）和 `src/app/`（页面与接口）；数据库结构与增量迁移位于 `sql/`。
 

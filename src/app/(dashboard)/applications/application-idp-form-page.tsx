@@ -144,6 +144,8 @@ export function ApplicationIdpFormPage({
       confidential: form.confidential,
       clientSecret: form.confidential && form.clientSecret.trim() ? form.clientSecret.trim() : undefined,
       regenerateSecret: form.regenerateSecret,
+      secretGraceHours: form.secretGraceHours,
+      accessPolicy: form.accessPolicy,
       logoUrl: form.logoUrl.trim() || null,
       clientUri: form.clientUri.trim() || null,
       policyUri: form.policyUri.trim() || null,
@@ -420,6 +422,23 @@ export function ApplicationIdpFormPage({
             </Section>
 
             <Section id={SECTION_IDS.security} title={t('oauth2Clients.sectionSecurity')}>
+              <div className="app-form-field">
+                <Label htmlFor="idp-access-policy" className="text-sm font-semibold text-foreground">
+                  {t('oauth2Clients.accessPolicy')}
+                </Label>
+                <select
+                  id="idp-access-policy"
+                  className="h-10 w-full rounded-md border bg-background px-3 text-sm"
+                  value={form.accessPolicy}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, accessPolicy: e.target.value as OAuth2ClientFormState['accessPolicy'] }))
+                  }
+                >
+                  <option value="anyone">{t('oauth2Clients.accessAnyone')}</option>
+                  <option value="tenant_members">{t('oauth2Clients.accessTenantMembers')}</option>
+                </select>
+                <FieldHint text={t('oauth2Clients.hintAccessPolicy')} />
+              </div>
               <div className="flex gap-3 rounded-xl border border-border/70 bg-muted/25 px-4 py-3">
                 <Checkbox
                   id="grantRef"
@@ -493,7 +512,18 @@ export function ApplicationIdpFormPage({
                       {t('oauth2Clients.scopeOffline')}
                     </Label>
                   </div>
+                  <div className="flex items-center gap-2.5">
+                    <Checkbox
+                      id="scPerm"
+                      checked={form.scopePermissions}
+                      onCheckedChange={(v) => setForm((p) => ({ ...p, scopePermissions: !!v }))}
+                    />
+                    <Label htmlFor="scPerm" className="cursor-pointer text-sm font-normal">
+                      {t('oauth2Clients.scopePermissions')}
+                    </Label>
+                  </div>
                 </div>
+                <FieldHint text={t('oauth2Clients.hintScopePermissions')} />
               </div>
               <details className="space-y-4 rounded-lg border p-4">
                 <summary className="cursor-pointer text-sm font-medium">{t('oauth2Clients.sectionAdvanced')}</summary>
@@ -589,6 +619,29 @@ export function ApplicationIdpFormPage({
                       {t('oauth2Clients.regenerateSecret')}
                     </Label>
                   </div>
+                  {initialRow && !initialRow.isPublic && (form.regenerateSecret || form.clientSecret.trim()) ? (
+                    <div className="app-form-field">
+                      <Label htmlFor="idp-secret-grace" className="text-sm font-semibold text-foreground">
+                        {t('oauth2Clients.secretGrace')}
+                      </Label>
+                      <select
+                        id="idp-secret-grace"
+                        className="h-10 w-full rounded-md border bg-background px-3 text-sm"
+                        value={form.secretGraceHours}
+                        onChange={(e) => setForm((p) => ({ ...p, secretGraceHours: Number(e.target.value) }))}
+                      >
+                        <option value={0}>{t('oauth2Clients.secretGraceNone')}</option>
+                        <option value={24}>{t('oauth2Clients.secretGraceDay')}</option>
+                        <option value={168}>{t('oauth2Clients.secretGraceWeek')}</option>
+                      </select>
+                      <FieldHint text={t('oauth2Clients.hintSecretGrace')} />
+                    </div>
+                  ) : null}
+                  {initialRow?.previousSecretExpiresAt ? (
+                    <p className="text-sm text-muted-foreground">
+                      {t('oauth2Clients.previousSecretUntil')} {new Date(initialRow.previousSecretExpiresAt).toLocaleString()}
+                    </p>
+                  ) : null}
                 </>
               ) : null}
             </Section>

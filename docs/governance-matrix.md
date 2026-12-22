@@ -18,7 +18,7 @@
 | Route | Method | Governance | Permission | 备注 |
 |-------|--------|------------|------------|------|
 | `/api/platform/tenants` | GET | — | — | 租户列表（含 `suspendedAt` / `archivedAt` 等字段） |
-| `/api/platform/tenants/[tenantId]/lifecycle` | PATCH | — | — | body 与 `/api/tenants/[tenantId]/lifecycle` 一致；**不支持** `archived: false`（解除归档）；持久化复用 `setTenantLifecycleFields`（Issue #18） |
+| `/api/platform/tenants/[tenantId]/lifecycle` | PATCH | — | — | body 与 `/api/tenants/[tenantId]/lifecycle` 一致；**不支持** `archived: false`（解除归档）；平台暂停或归档后 owner 不能自行解除；持久化复用 `setTenantLifecycleFields`（Issue #18） |
 
 ## 路由对照（治理 × Permission）
 
@@ -29,7 +29,7 @@
 | `/api/users` | GET | — | `user:read` | |
 | `/api/users` | POST | owner / admin | `user:create` | |
 | `/api/users/[id]` | GET | — | `user:read` | |
-| `/api/users/[id]` | PUT | owner / admin | `user:update` | 含 `tenantRole`（admin↔member）时亦须满足治理规则 |
+| `/api/users/[id]` | PUT | owner / admin | `user:update` | 含 `tenantRole`（admin↔member）时亦须满足治理规则；姓名、邮箱、密码、状态仅在账号由本组织创建、从未接受邀请或被移出组织、且不是 owner / 平台管理员时可改，其余账号仅本人可改（`GET /api/users` 以 `identityEditable` 标出），否则 403 `code: forbidden_shared_identity` |
 | `/api/users/[id]` | DELETE | owner / admin；不可删 owner | `user:delete` | |
 | `/api/roles` | GET | — | `role:read` | |
 | `/api/roles` | POST | — | `role:create` | |
@@ -56,13 +56,19 @@
 | `/api/applications/[id]/oauth` | PUT | — | `oauth_client:write` | |
 | `/api/applications/[id]/oauth` | DELETE | — | `oauth_client:write` | |
 | `/api/system-config` | GET | — | `system_config:read` | |
-| `/api/system-config` | PUT | — | `system_config:update` | |
+| `/api/system-config` | PUT | 平台管理员 | `system_config:update` | 配置对整个部署生效 |
 
 ### 未纳入本矩阵的租户相关路由（刻意）
 
 - **`/api/profile*`**、**`/api/tenants`**（租户列表/自助创建）：个人账户或创建租户流程，不按上表 permission 守卫。
 - **`/api/platform/*`**：平台跨租户路由（见上文 **平台跨租户 API**）；由 `requirePlatformAdmin` 守卫，**不**走租户内 `Permission.code` 校验。
 - **OAuth 协议端点**（`/api/oauth/consent`、`/oauth/*` 等）：授权流程，不使用上表。
+
+### 控制台权限与业务权限
+
+控制台鉴权只认组织内编码为 `rbac-admin` 的「控制台应用」名下的权限码。业务应用可以自由使用 `user:read` 之类的编码，不会因此获得控制台权限；业务应用通过 `permissions` scope 读取自己的权限。组织内没有控制台应用时沿用旧规则（匹配任意应用）。
+
+新建组织会自动创建控制台应用、权限目录和「超级管理员」角色并授予 owner，其中不含 `system_config:*`。
 
 ## 占位（模块已有，路由待接）
 

@@ -75,7 +75,7 @@ export async function validateAuthorizeSearchParams(sp: URLSearchParams): Promis
     return { ok: false, response: NextResponse.json({ error: 'invalid_client' }, { status: 400 }) }
   }
 
-  const uris = oauthAuthorizeRedirectUriAllowlist(parseRedirectUris(client.redirectUrisJson))
+  const uris = oauthAuthorizeRedirectUriAllowlist(parseRedirectUris(client.redirectUrisJson), client.clientId)
   if (!redirectUriAllowed(redirectUri, uris)) {
     return {
       ok: false,
@@ -84,6 +84,10 @@ export async function validateAuthorizeSearchParams(sp: URLSearchParams): Promis
         { status: 400 }
       ),
     }
+  }
+
+  if (!client.applicationActive) {
+    return { ok: false, response: oauthErrRedirect(redirectUri, 'unauthorized_client', '该应用已停用', state) }
   }
 
   if (!scopesAllowed(scopeRaw, client.allowedScopes)) {

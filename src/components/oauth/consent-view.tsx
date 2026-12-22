@@ -8,6 +8,7 @@ const scopeDescriptions: Record<string, [string, string]> = {
   openid: ['确认你的身份，并向应用提供账号标识。', 'Confirm your identity and share your account identifier.'],
   profile: ['读取你的基本资料，例如姓名和头像。', 'Read your basic profile, such as your name and picture.'],
   email: ['读取你的邮箱地址及邮箱验证状态。', 'Read your email address and its verification status.'],
+  permissions: ['读取你在此应用中的角色和权限。', 'Read your roles and permissions in this application.'],
   offline_access: ['允许应用在访问令牌过期后使用刷新令牌继续访问已同意的信息，直到刷新令牌过期或被撤销。', 'Let the app renew access to the information you approve until its refresh token expires or is revoked.'],
 }
 

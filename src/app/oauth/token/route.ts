@@ -15,7 +15,7 @@ import {
 } from '@/lib/oauth2/store'
 import { authenticateOAuthClient, readOAuthForm, oauthJsonError as jsonError } from '@/lib/oauth2/request'
 import { signAccessToken, signIdToken } from '@/lib/oauth2/jwt-as'
-import { tenantArchivedBlocksOAuthIssuance } from '@/lib/tenant-lifecycle'
+import { tokenIssuanceDenied } from '@/lib/oauth2/client-access'
 
 async function issueAccessAndId(
   client: OAuth2ClientRow,
@@ -83,12 +83,6 @@ async function handleAuthorizationCode(client: OAuth2ClientRow, body: URLSearchP
     return jsonError(400, 'invalid_request', '缺少 code、redirect_uri 或 client_id')
   }
 
-  if (
-    client.applicationTenantId &&
-    (await tenantArchivedBlocksOAuthIssuance(client.applicationTenantId))
-  ) {
-    return jsonError(400, 'invalid_grant', '租户已归档')
-  }
   if (!clientAllowsGrant(client, 'authorization_code')) {
     return jsonError(400, 'unauthorized_client', '该客户端未启用授权码流程')
   }
@@ -97,6 +91,9 @@ async function handleAuthorizationCode(client: OAuth2ClientRow, body: URLSearchP
     clientId, redirectUri, codeVerifier, requirePkce: isPublicClient(client),
   })
   if (!consumed) return jsonError(400, 'invalid_grant', '授权码无效、已使用或 PKCE 校验失败')
+
+  const denied = await tokenIssuanceDenied(client, consumed.userId)
+  if (denied) return jsonError(400, 'invalid_grant', denied)
 
   const bundle = await issueAccessAndId(client, consumed.userId, consumed.scope, consumed.nonce)
   if (!bundle) return jsonError(400, 'invalid_grant', '用户不可用')
@@ -124,12 +121,6 @@ async function handleRefreshToken(client: OAuth2ClientRow, body: URLSearchParams
     return jsonError(400, 'invalid_request', '缺少 refresh_token 或 client_id')
   }
 
-  if (
-    client.applicationTenantId &&
-    (await tenantArchivedBlocksOAuthIssuance(client.applicationTenantId))
-  ) {
-    return jsonError(400, 'invalid_grant', '租户已归档')
-  }
   if (!clientAllowsGrant(client, 'refresh_token')) {
     return jsonError(400, 'unauthorized_client', '该客户端未启用 refresh_token 授权')
   }
@@ -141,6 +132,8 @@ async function handleRefreshToken(client: OAuth2ClientRow, body: URLSearchParams
     return jsonError(400, 'invalid_grant', 'refresh_token 无效或已吊销')
   }
   if (row.clientId !== clientId) return jsonError(400, 'invalid_grant')
+  const denied = await tokenIssuanceDenied(client, row.userId)
+  if (denied) return jsonError(400, 'invalid_grant', denied)
   const scope = body.has('scope') ? body.get('scope')!.trim() : row.scope
   if (!scope || !scopesAllowed(scope, row.scope) || !scopesAllowed(scope, client.allowedScopes)) {
     return jsonError(400, 'invalid_scope')
@@ -177,7 +170,8 @@ export async function POST(req: NextRequest) {
     if (grantType === 'authorization_code') return await handleAuthorizationCode(authentication.client!, body)
     if (grantType === 'refresh_token') return await handleRefreshToken(authentication.client!, body)
     return jsonError(400, 'unsupported_grant_type')
-  } catch {
+  } catch (e) {
+    console.error('[oauth/token]', e)
     return jsonError(500, 'server_error')
   }
 }

@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server'
+import { clientIpFromHeaders } from '@/lib/client-ip'
+import { failureLimitExceeded, recordFailure } from '@/lib/failure-limit'
 import { getOAuth2ClientByClientId, isPublicClient, verifyClientSecret } from '@/lib/oauth2/store'
 
 export function oauthJsonError(status: number, error: string, description?: string) {
@@ -42,9 +44,20 @@ export async function authenticateOAuthClient(req: Request, body: URLSearchParam
   }
   if (!clientId) return { response: oauthJsonError(401, 'invalid_client') }
   const client = await getOAuth2ClientByClientId(clientId)
-  if (!client || (isPublicClient(client)
-    ? authorization != null || body.has('client_secret')
-    : !verifyClientSecret(client, clientSecret))) {
+  if (!client) return { response: oauthJsonError(401, 'invalid_client') }
+  if (isPublicClient(client)) {
+    if (authorization != null || body.has('client_secret')) return { response: oauthJsonError(401, 'invalid_client') }
+    return { client }
+  }
+  const limits = [{ name: 'client', parts: [client.clientId, clientIpFromHeaders(req.headers)], max: 30 }]
+  const retryAfter = await failureLimitExceeded(limits)
+  if (retryAfter != null) {
+    const response = oauthJsonError(429, 'temporarily_unavailable', '客户端认证失败次数过多，请稍后重试')
+    response.headers.set('Retry-After', String(retryAfter))
+    return { response }
+  }
+  if (!(await verifyClientSecret(client, clientSecret))) {
+    await recordFailure(limits)
     return { response: oauthJsonError(401, 'invalid_client') }
   }
   return { client }

@@ -1,0 +1,54 @@
+import { NextResponse } from 'next/server'
+import { z } from 'zod'
+
+const requiredText = (label: string, max = 200) =>
+  z.string({ error: `${label}必填` }).trim().min(1, `${label}必填`).max(max, `${label}不能超过 ${max} 个字符`)
+const description = z.string({ error: '描述格式不正确' }).max(2000, '描述不能超过 2000 个字符').nullish()
+const status = z.boolean({ error: '状态格式不正确' }).optional()
+const idList = (label: string) => z.array(z.string(), { error: `${label}格式不正确` }).max(1000, `${label}过多`).optional()
+
+export const applicationBody = z.object({ name: requiredText('应用名'), code: requiredText('编码'), description, status })
+export const featureBody = z.object({
+  name: requiredText('功能名'), code: requiredText('编码'), description, applicationId: requiredText('所属应用'),
+})
+export const permissionBody = z.object({
+  name: requiredText('权限名'), code: requiredText('编码'), description, featureId: requiredText('所属功能'),
+})
+export const roleBody = z.object({ name: requiredText('角色名'), description, permissionIds: idList('权限列表') })
+
+const userFields = {
+  name: requiredText('姓名'),
+  email: z.string({ error: '邮箱必填' }).trim().max(320, '邮箱过长').regex(/^[^\s@]+@[^\s@]+$/, '邮箱格式不正确'),
+  password: z.string({ error: '密码格式不正确' }).max(200, '密码不能超过 200 个字符').nullish(),
+  avatar: z.string({ error: '头像格式不正确' }).nullish(),
+  status,
+  roleIds: idList('角色列表'),
+}
+export const createUserBody = z.object(userFields)
+/** tenantRole 由路由按治理规则校验并返回稳定错误码 */
+export const updateUserBody = z.object({ ...userFields, tenantRole: z.unknown().optional() })
+
+export const systemConfigBody = z.object({
+  configs: z.array(z.object({
+    key: requiredText('配置键'),
+    value: z.string({ error: '配置值格式不正确' }).max(10_000, '配置值过长'),
+    group: z.string().max(200).default('general'),
+    label: z.string().max(200).default(''),
+  }), { error: '缺少 configs' }).max(200, '配置项过多'),
+})
+
+/** 解析并校验 JSON 请求体；失败时返回可直接响应的 400，而不是让数据库约束报出 500。 */
+export async function parseJsonBody<T extends z.ZodType>(
+  request: Request,
+  schema: T
+): Promise<{ data: z.output<T>; response?: undefined } | { data?: undefined; response: NextResponse }> {
+  let raw: unknown
+  try {
+    raw = await request.json()
+  } catch {
+    return { response: NextResponse.json({ error: '请求体不是有效的 JSON' }, { status: 400 }) }
+  }
+  const parsed = schema.safeParse(raw)
+  if (parsed.success) return { data: parsed.data }
+  return { response: NextResponse.json({ error: parsed.error.issues[0]?.message ?? '参数无效' }, { status: 400 }) }
+}

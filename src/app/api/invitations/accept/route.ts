@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { consumeInvitationByPlainToken } from '@/lib/data-access'
+import { consumeInvitationByPlainToken, getUserByIdGlobal } from '@/lib/data-access'
 import { requireBusinessSession } from '@/lib/console-auth'
 import { featureInvitesEnabled } from '@/lib/wave3-env'
 
@@ -13,7 +13,8 @@ export async function POST(request: NextRequest) {
     if (!gate.ok) return gate.response
     if (!featureInvitesEnabled()) return NextResponse.json({ error: 'not_found' }, { status: 404 })
     const uid = gate.userId
-    const email = gate.session.user.email
+    // 受邀邮箱以数据库为准，不使用会话中的快照
+    const email = (await getUserByIdGlobal(uid))?.email
     if (!email) {
       return NextResponse.json({ error: '未登录或会话缺少邮箱' }, { status: 401 })
     }

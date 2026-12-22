@@ -5,18 +5,21 @@ import { canAddMember } from '@/lib/governance-policy'
 import { governanceForbiddenResponse, requireActorTenantRole } from '@/lib/governance-server'
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
-import { requireTenantId } from '@/lib/tenant-server'
+import { createUserBody, parseJsonBody } from '@/lib/request-schemas'
+import { requireTenantId, requireUserId } from '@/lib/tenant-server'
 
 export async function GET(request: NextRequest) {
   try {
     const session = await auth()
     const tenantRes = requireTenantId(session)
     if (tenantRes instanceof Response) return tenantRes
+    const userId = requireUserId(session)
+    if (userId instanceof Response) return userId
     const rbac = await guardTenantRbac(session, tenantRes, PermissionCodes.USER_READ, request)
     if (rbac) return rbac
     const { searchParams } = new URL(request.url)
     const search = searchParams.get('search') || ''
-    const users = await listUsers(tenantRes, search)
+    const users = await listUsers(tenantRes, search, userId)
     return NextResponse.json(users)
   } catch (error) {
     console.error(error)
@@ -36,7 +39,9 @@ export async function POST(request: NextRequest) {
     const rbac = await guardTenantRbac(session, tenantRes, PermissionCodes.USER_CREATE, request)
     if (rbac) return rbac
 
-    const body = await request.json()
+    const parsed = await parseJsonBody(request, createUserBody)
+    if (parsed.response) return parsed.response
+    const body = parsed.data
     const { name, email, password, avatar, status, roleIds } = body
     const user = await createUser({
       tenantId: tenantRes,
@@ -51,7 +56,7 @@ export async function POST(request: NextRequest) {
   } catch (error: unknown) {
     console.error(error)
     if (isUniqueConstraintError(error)) {
-      return NextResponse.json({ error: '邮箱已存在' }, { status: 400 })
+      return NextResponse.json({ error: '该邮箱已有账号，请改用邀请让对方加入' }, { status: 400 })
     }
     return NextResponse.json({ error: '创建用户失败' }, { status: 500 })
   }

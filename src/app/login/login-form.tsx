@@ -46,7 +46,7 @@ export function LoginForm() {
         redirect: false,
       })
       if (res?.error) {
-        setCredError(t('login.errorCredentials'))
+        setCredError(t(res.code === 'too_many_attempts' ? 'login.errorTooMany' : 'login.errorCredentials'))
         return
       }
       if (res?.url) {

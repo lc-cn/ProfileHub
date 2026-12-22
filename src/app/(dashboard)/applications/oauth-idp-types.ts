@@ -11,6 +11,8 @@ export type OAuth2ClientFormState = {
   scopeProfile: boolean
   scopeEmail: boolean
   scopeOffline: boolean
+  scopePermissions: boolean
+  accessPolicy: OAuth2ClientDto['accessPolicy']
   grantRefreshToken: boolean
   accessTokenTtlSeconds: number
   refreshTokenTtlDays: number
@@ -23,6 +25,7 @@ export type OAuth2ClientFormState = {
   confidential: boolean
   clientSecret: string
   regenerateSecret: boolean
+  secretGraceHours: number
 }
 
 export function defaultFormState(): OAuth2ClientFormState {
@@ -34,6 +37,8 @@ export function defaultFormState(): OAuth2ClientFormState {
     scopeProfile: true,
     scopeEmail: true,
     scopeOffline: true,
+    scopePermissions: false,
+    accessPolicy: 'anyone',
     grantRefreshToken: true,
     accessTokenTtlSeconds: 3600,
     refreshTokenTtlDays: 30,
@@ -46,6 +51,7 @@ export function defaultFormState(): OAuth2ClientFormState {
     confidential: true,
     clientSecret: '',
     regenerateSecret: false,
+    secretGraceHours: 0,
   }
 }
 
@@ -54,6 +60,7 @@ export function scopesFromForm(f: OAuth2ClientFormState): string {
   if (f.scopeProfile) parts.push('profile')
   if (f.scopeEmail) parts.push('email')
   if (f.scopeOffline) parts.push('offline_access')
+  if (f.scopePermissions) parts.push('permissions')
   return parts.join(' ')
 }
 
@@ -69,6 +76,8 @@ export function formStateFromDto(row: OAuth2ClientDto): OAuth2ClientFormState {
     scopeProfile: s.has('profile'),
     scopeEmail: s.has('email'),
     scopeOffline: s.has('offline_access'),
+    scopePermissions: s.has('permissions'),
+    accessPolicy: row.accessPolicy,
     grantRefreshToken: row.grantRefreshToken !== false,
     accessTokenTtlSeconds: Number(row.accessTokenTtlSeconds) || 3600,
     refreshTokenTtlDays: Number(row.refreshTokenTtlDays) || 30,
@@ -81,5 +90,6 @@ export function formStateFromDto(row: OAuth2ClientDto): OAuth2ClientFormState {
     confidential: !row.isPublic,
     clientSecret: '',
     regenerateSecret: false,
+    secretGraceHours: 0,
   }
 }

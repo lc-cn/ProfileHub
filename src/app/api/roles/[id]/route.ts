@@ -3,6 +3,7 @@ import { auth } from '@/auth'
 import { deleteRole, getRoleById, isUniqueConstraintError, updateRole } from '@/lib/data-access'
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
+import { roleBody, parseJsonBody } from '@/lib/request-schemas'
 import { requireTenantId } from '@/lib/tenant-server'
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -29,7 +30,9 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     const rbac = await guardTenantRbac(session, tenantRes, PermissionCodes.ROLE_UPDATE, request)
     if (rbac) return rbac
     const { id } = await params
-    const body = await request.json()
+    const parsed = await parseJsonBody(request, roleBody)
+    if (parsed.response) return parsed.response
+    const body = parsed.data
     const { name, description, permissionIds } = body
     const role = await updateRole(id, tenantRes, { name, description, permissionIds })
     if (!role) return NextResponse.json({ error: '角色不存在' }, { status: 404 })

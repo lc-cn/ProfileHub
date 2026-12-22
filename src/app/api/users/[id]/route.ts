@@ -5,7 +5,6 @@ import {
   getUserTenantRole,
   isUniqueConstraintError,
   removeUserFromTenant,
-  setUserTenantGovernanceRole,
   updateUser,
 } from '@/lib/data-access'
 import {
@@ -16,6 +15,7 @@ import {
 import { governanceForbiddenResponse, requireActorTenantRole } from '@/lib/governance-server'
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
+import { updateUserBody, parseJsonBody } from '@/lib/request-schemas'
 import { requireTenantId } from '@/lib/tenant-server'
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -50,8 +50,10 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     if (rbac) return rbac
 
     const { id } = await params
-    const body = await request.json()
-    const { name, email, password, avatar, status, roleIds, tenantRole: tenantRoleBody } = body
+    const parsed = await parseJsonBody(request, updateUserBody)
+    if (parsed.response) return parsed.response
+    const { name, email, password, avatar, status, roleIds, tenantRole: tenantRoleBody } = parsed.data
+    let nextTenantRole: 'admin' | 'member' | undefined
 
     const targetMembershipRole = await getUserTenantRole(id, tenantRes)
     if (!targetMembershipRole) {
@@ -59,29 +61,33 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     }
 
     if (tenantRoleBody !== undefined && tenantRoleBody !== null) {
-      const raw = typeof tenantRoleBody === 'string' ? tenantRoleBody.trim().toLowerCase() : ''
-      const next =
-        raw === 'admin' || raw === 'member' ? (raw as 'admin' | 'member') : null
+      const role = typeof tenantRoleBody === 'string' ? tenantRoleBody.trim().toLowerCase() : ''
+      const next = role === 'admin' || role === 'member' ? role : null
       if (!next) {
         return governanceForbiddenResponse('forbidden_invalid_tenant_role')
       }
       const tr = canChangeTenantGovernanceRole(actor.tenantRole, targetMembershipRole, next)
       if (!tr.ok) return governanceForbiddenResponse(tr.code)
-      const sr = await setUserTenantGovernanceRole(tenantRes, id, next)
-      if (sr === 'not_found') return NextResponse.json({ error: '用户不存在' }, { status: 404 })
-      if (sr === 'target_is_owner') return governanceForbiddenResponse('forbidden_owner_only')
+      nextTenantRole = next
     }
 
-    const user = await updateUser(id, tenantRes, {
+    const result = await updateUser(id, tenantRes, {
       name,
       email,
       ...(password ? { password } : {}),
       avatar,
       status,
       roleIds,
-    })
-    if (!user) return NextResponse.json({ error: '用户不存在' }, { status: 404 })
-    return NextResponse.json(user)
+      tenantRole: nextTenantRole,
+    }, actor.userId)
+    if (!result.ok) {
+      if (result.error === 'not_found') return NextResponse.json({ error: '用户不存在' }, { status: 404 })
+      return NextResponse.json({
+        error: '该账号不由本组织单独管理，姓名、邮箱、密码和状态只能由本人修改；本组织内的角色仍可调整。',
+        code: 'forbidden_shared_identity',
+      }, { status: 403 })
+    }
+    return NextResponse.json(result.user)
   } catch (error: unknown) {
     console.error(error)
     if (isUniqueConstraintError(error)) {

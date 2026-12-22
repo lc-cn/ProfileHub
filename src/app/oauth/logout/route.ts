@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
   const client = clientId ? await getOAuth2ClientByClientId(clientId) : null
   if (clientId && !client) return oauthJsonError(400, 'invalid_client')
   if (postLogout && (!client || !redirectUriAllowed(postLogout,
-    oauthPostLogoutRedirectUriAllowlist(parseRedirectUris(client.postLogoutRedirectUrisJson))))) {
+    oauthPostLogoutRedirectUriAllowlist(parseRedirectUris(client.postLogoutRedirectUrisJson), client.clientId)))) {
     return oauthJsonError(400, 'invalid_request', 'post_logout_redirect_uri 未在客户端登记')
   }
   let target: URL

@@ -27,8 +27,11 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     const parsed = parseTenantLifecyclePatchBody(body)
     if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: parsed.status })
 
-    const ok = await setTenantLifecycleFields(tenantId, parsed.patch)
-    if (ok === null) return NextResponse.json({ error: '租户不存在' }, { status: 404 })
+    const result = await setTenantLifecycleFields(tenantId, parsed.patch, 'owner')
+    if (result === 'not_found') return NextResponse.json({ error: '租户不存在' }, { status: 404 })
+    if (result === 'platform_locked') {
+      return NextResponse.json({ error: '该组织由平台管理员暂停或归档，请联系平台管理员解除' }, { status: 403 })
+    }
     return NextResponse.json({ ok: true })
   } catch (e) {
     console.error(e)

@@ -185,7 +185,8 @@ Issue #9 验收项中需**组织内人工**完成的部分，在此留痕；完�
 - **离职与外包结束**：立即禁用账号、轮换其可见过的共享密钥；若曾接触 `client_secret` 或数据库 token，按轮换表执行。
 - **密钥与 `client_secret`**：
   - `NEXTAUTH_SECRET` / `AUTH_SECRET`、`OAUTH_JWT_SECRET`、`SECRETS_ENCRYPTION_KEY`、`RATE_LIMIT_PEPPER`、Turso `DATABASE_AUTH_TOKEN`、OAuth 客户端密钥：纳入**轮换周期**（如 90 天或事故驱动），并记录上次轮换日期与执行人。
-  - IdP 侧 RS256 私钥与 JWKS：轮换时需兼顾已签发令牌验证窗口与第三方依赖。
+  - IdP 侧 RS256 私钥与 JWKS：按 [更换签名密钥](oauth-better-auth.md#更换签名密钥) 的步骤操作，新旧公钥并存期间下游不受影响。
+  - `MFA_RECOVERY_LOG_ONLY`：生产环境仅在显式设为 `1` 时才把恢复链接写入日志。该链接等同于凭据，应限制日志访问权限。
 - **与 MFA 的关系**：在 MFA 非强制模式下，**密码 + Passkey 策略 + 上述治理** 共同构成 Phase A 的账号安全基线。
 
 ---

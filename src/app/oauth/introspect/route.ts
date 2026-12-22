@@ -5,6 +5,7 @@ import {
   isPublicClient,
 } from '@/lib/oauth2/store'
 import { authenticateOAuthClient, readOAuthForm, oauthJsonError } from '@/lib/oauth2/request'
+import { getApplicationGrants, resolveUsableTokenClient } from '@/lib/oauth2/client-access'
 import { verifyAccessToken } from '@/lib/oauth2/jwt-as'
 
 /**
@@ -32,7 +33,8 @@ export async function POST(req: NextRequest) {
       if (aud && aud !== client.clientId) {
         return NextResponse.json({ active: false }, { headers: { 'Cache-Control': 'no-store' } })
       }
-      if (!sub || !(await getUserClaimsForToken(sub))) {
+      const claims = sub ? await getUserClaimsForToken(sub) : null
+      if (!sub || !claims || !(await resolveUsableTokenClient(client.clientId, sub))) {
         return NextResponse.json({ active: false }, { headers: { 'Cache-Control': 'no-store' } })
       }
       const exp = typeof payload.exp === 'number' ? payload.exp : undefined
@@ -46,13 +48,10 @@ export async function POST(req: NextRequest) {
         exp,
         iat,
       }
-      if (sub) {
-        const claims = await getUserClaimsForToken(sub)
-        if (claims) {
-          if (scope && scope.split(/\s+/).includes('email') && claims.email) out.email = claims.email
-          if (scope && scope.split(/\s+/).includes('profile') && claims.name) out.name = claims.name
-        }
-      }
+      const scopes = new Set(scope?.split(/\s+/))
+      if (scopes.has('email') && claims.email) out.email = claims.email
+      if (scopes.has('profile') && claims.name) out.name = claims.name
+      if (scopes.has('permissions')) Object.assign(out, await getApplicationGrants(sub, client.applicationId))
       return NextResponse.json(out, { headers: { 'Cache-Control': 'no-store' } })
     } catch {
       return NextResponse.json({ active: false }, { headers: { 'Cache-Control': 'no-store' } })
@@ -60,7 +59,8 @@ export async function POST(req: NextRequest) {
   }
 
   const row = await lookupRefreshTokenActive(token)
-  if (!row || row.clientId !== client.clientId || !(await getUserClaimsForToken(row.userId))) {
+  if (!row || row.clientId !== client.clientId || !(await getUserClaimsForToken(row.userId)) ||
+      !(await resolveUsableTokenClient(client.clientId, row.userId))) {
     return NextResponse.json({ active: false }, { headers: { 'Cache-Control': 'no-store' } })
   }
   const expMs = Date.parse(row.expiresAt)

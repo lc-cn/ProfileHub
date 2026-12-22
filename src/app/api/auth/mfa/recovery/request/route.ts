@@ -3,11 +3,15 @@ import { auth } from '@/auth'
 import { verifyAuthCsrf } from '@/lib/auth-csrf'
 import { findUserByEmail, getUserByIdGlobal } from '@/lib/data-access'
 import { getAppBaseUrl } from '@/lib/webauthn-rp'
+import { clientIpFromHeaders } from '@/lib/client-ip'
+import { failureLimitExceeded, passwordFailureLimits, recordFailure } from '@/lib/failure-limit'
 import { verifyStoredPassword } from '@/lib/password'
 import { getUserMfaRow, hashRecoveryToken, insertMfaRecoveryToken, newRecoveryPlainToken } from '@/lib/security-data-access'
 
 function logRecovery(email: string, link: string) {
-  if (process.env.MFA_RECOVERY_LOG_ONLY === '0') return
+  // 日志中的链接等同于凭据：生产环境须显式设为 1 才输出
+  const setting = process.env.MFA_RECOVERY_LOG_ONLY?.trim()
+  if (setting === '0' || (process.env.NODE_ENV === 'production' && setting !== '1')) return
   console.info('[mfa-recovery]', email, link)
 }
 
@@ -37,8 +41,13 @@ export async function POST(req: NextRequest) {
       if (!email || !password) {
         return NextResponse.json({ error: '请提供邮箱与密码' }, { status: 400 })
       }
+      const limits = passwordFailureLimits(email, clientIpFromHeaders(req.headers))
+      if ((await failureLimitExceeded(limits)) != null) {
+        return NextResponse.json({ error: '尝试次数过多，请稍后再试' }, { status: 429 })
+      }
       const user = await findUserByEmail(email)
-      if (!user?.password || !verifyStoredPassword(user.password, password)) {
+      if (!user?.password || !user.status || !verifyStoredPassword(user.password, password)) {
+        await recordFailure(limits)
         return NextResponse.json({ error: '凭证无效' }, { status: 400 })
       }
       userId = user.id
