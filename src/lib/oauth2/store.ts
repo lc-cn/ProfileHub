@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import { boolFromSql, getDb, newId, nowIso } from '@/lib/db'
+import type { OAuthAccessPolicy } from '@/lib/oauth2/client-access'
 import { verifyPkceS256 } from '@/lib/oauth2/pkce'
 
 export type OAuth2ClientRow = {
@@ -9,7 +10,7 @@ export type OAuth2ClientRow = {
   applicationTenantId: string
   /** Application.status；停用后不再授权或签发令牌 */
   applicationActive: boolean
-  accessPolicy: 'anyone' | 'tenant_members'
+  accessPolicy: OAuthAccessPolicy
   previousClientSecretHash: string | null
   previousClientSecretExpiresAt: string | null
   clientId: string
@@ -56,7 +57,8 @@ export function mapOAuth2ClientRow(row: Record<string, unknown>): OAuth2ClientRo
         ? String(row.applicationTenantId).trim()
         : '',
     applicationActive: row.applicationStatus === undefined || boolFromSql(row.applicationStatus),
-    accessPolicy: row.accessPolicy === 'tenant_members' ? 'tenant_members' : 'anyone',
+    // 无法识别的值按最严格的处理，不会变成对所有人开放
+    accessPolicy: row.accessPolicy === 'anyone' || row.accessPolicy === 'tenant_members' ? row.accessPolicy : 'role_assigned',
     previousClientSecretHash: row.previousClientSecretHash == null ? null : String(row.previousClientSecretHash),
     previousClientSecretExpiresAt:
       row.previousClientSecretExpiresAt == null ? null : String(row.previousClientSecretExpiresAt),

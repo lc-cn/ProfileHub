@@ -35,6 +35,8 @@ const permissions = await import('../src/app/api/permissions/route.ts')
 const permission = await import('../src/app/api/permissions/[id]/route.ts')
 const features = await import('../src/app/api/features/route.ts')
 const feature = await import('../src/app/api/features/[id]/route.ts')
+const assignments = await import('../src/app/api/applications/[id]/assignments/route.ts')
+const assignment = await import('../src/app/api/applications/[id]/assignments/[userId]/route.ts')
 const roleChanges = await import('../src/app/api/role-changes/route.ts')
 const tenants = await import('../src/app/api/tenants/route.ts')
 const applications = await import('../src/app/api/applications/route.ts')
@@ -424,10 +426,10 @@ test('deployment upgrades old, partly migrated and empty databases, and can be r
   const { deployDatabase } = await import('../scripts/deploy-db.mjs')
   const schema = await readFile(new URL('../sql/schema.sql', import.meta.url), 'utf8')
   const before010 = schema.replace(/^ +"(accessPolicy|previousClientSecret\w+|platformLockedAt|managedByTenantId|authTime)".*\n/gm, '')
-    .replace(/CREATE TABLE IF NOT EXISTS "Role" \([^;]+;/, (table) => table.replace(/^ +"(applicationId|code)".*\n/gm, '').replace(/,\n +CONSTRAINT "Role_applicationId_fkey".*/, ''))
+    .replace(/CREATE TABLE IF NOT EXISTS "Role" \([^;]+;/, (table) => table.replace(/^ +"(applicationId|code|isDefault)".*\n/gm, '').replace(/,\n +CONSTRAINT "Role_applicationId_fkey".*/, ''))
     .replace(/CREATE[^;]+"RoleChangeLog"[^;]+;/g, '')
     .replace(/CREATE UNIQUE INDEX IF NOT EXISTS "Role_applicationId_name_key"[^;]+;/, 'CREATE UNIQUE INDEX "Role_tenantId_name_key" ON "Role"("tenantId", "name");')
-    .replace(/CREATE[^;]+"Role_(applicationId_code_key|tenantId_idx)"[^;]+;/g, '')
+    .replace(/CREATE[^;]+"Role_(applicationId_code_key|applicationId_default_key|tenantId_idx)"[^;]+;/g, '')
     .replace(/CREATE TABLE IF NOT EXISTS "EmailToken"[\s\S]*?\n\);|CREATE INDEX IF NOT EXISTS "EmailToken_.*/g, '')
   const columns = async (client: Client) => (await client.execute(`SELECT t.name AS t, c.name AS c FROM sqlite_master t, pragma_table_info(t.name) c
     WHERE t.type = 'table' AND t.name NOT IN ('SchemaMigration','sqlite_sequence') ORDER BY 1, 2`)).rows.map((r) => `${r.t}.${r.c}`)
@@ -449,7 +451,7 @@ test('deployment upgrades old, partly migrated and empty databases, and can be r
     assert.equal((await old.execute('SELECT "accessPolicy" FROM "OAuth2Client"')).rows[0].accessPolicy, 'anyone')
     assert.deepEqual([await count(old, 'Permission'), await count(old, 'RolePermission'), await count(old, 'UserRole')], [22, 22, 1])
     await deployDatabase(old, () => {})
-    assert.deepEqual([await count(old, 'SchemaMigration'), await count(old, 'Application'), await count(old, 'Permission')], [4, 2, 22])
+    assert.deepEqual([await count(old, 'SchemaMigration'), await count(old, 'Application'), await count(old, 'Permission')], [5, 2, 22])
   })
   await withDb('empty', async (empty) => {
     await deployDatabase(empty, () => {})
@@ -733,4 +735,132 @@ test('every change of access is recorded, including changes caused by deletions'
   assert.deepEqual([(await read()).items[0].action, (await read()).items[0].role.name], ['role_deleted', '访客'])
   as('carol', t.tenantId)
   assert.equal((await roleChanges.GET(new NextRequest(`${issuer}/api/role-changes`))).status, 403)
+})
+
+/** 应用 shop 有默认角色 guest（order:read）和 clerk（order:refund）；dave 是组织外已验证邮箱的账号 */
+async function createShop(slug: string, oauthBody: Record<string, unknown> = {}) {
+  const p = await createProject(slug, oauthBody)
+  await q(`INSERT INTO "UserTenant" ("userId","tenantId","tenantRole") VALUES ('bob',?,'member')`, [p.tenantId])
+  await q(`INSERT OR REPLACE INTO "User" (id,name,email,"emailVerified") VALUES ('dave','Dave','dave@example.test','2026-01-01')`)
+  await q(`INSERT INTO "Feature" (id,name,code,"applicationId") VALUES ('orders','Orders','orders',?)`, [p.appId])
+  await q(`INSERT INTO "Permission" (id,name,code,"featureId") VALUES ('read','Read','order:read','orders'),('refund','Refund','order:refund','orders')`)
+  as('alice', p.tenantId)
+  const make = async (body: object) => (await (await roles.POST(json('POST', { applicationId: p.appId, ...body }))).json()).id as string
+  const guest = await make({ code: 'guest', name: '访客', permissionIds: ['read'], isDefault: true })
+  const clerk = await make({ code: 'clerk', name: '店员', permissionIds: ['refund'] })
+  const add = async (email: string, roleIds: string[], appId = p.appId) =>
+    codeOf(await assignments.POST(json('POST', { email, roleIds }), ctx(appId)))
+  const set = async (userId: string, roleIds: string[]) =>
+    (await assignment.PUT(json('PUT', { roleIds }), { params: Promise.resolve({ id: p.appId, userId }) })).status
+  const list = async (query = '') =>
+    (await assignments.GET(new NextRequest(`${issuer}/api/test${query}`), ctx(p.appId))).json()
+  const claims = async (userId: string) => {
+    const body = await (await readUserinfo((await login(p, userId)).access_token)).json()
+    as('alice', p.tenantId)
+    return [body.permissions, body.role_codes]
+  }
+  return { ...p, guest, clerk, add, set, list, claims }
+}
+
+test('the default role covers everyone without a role of their own', async () => {
+  const s = await createShop('default-role')
+  assert.deepEqual(await s.claims('dave'), [['order:read'], ['guest']])
+  assert.equal(Number((await one(`SELECT COUNT(*) AS n FROM "UserRole" WHERE "roleId" = ?`, [s.guest])).n), 0, '不逐个写入')
+  assert.deepEqual(await s.add('dave@example.test', [s.clerk]), [201, undefined])
+  assert.deepEqual(await s.claims('dave'), [['order:refund'], ['clerk']], '单独分配后不再叠加默认角色')
+  assert.equal(await s.set('dave', []), 200)
+  assert.deepEqual(await s.claims('dave'), [['order:read'], ['guest']])
+
+  // 每个应用最多一个，换成另一个时记录两边的变化
+  await q('DELETE FROM "RoleChangeLog"')
+  const put = (id: string, body: object) => role.PUT(json('PUT', { name: 'x', ...body }), ctx(id))
+  assert.equal((await put(s.clerk, { name: '店员', isDefault: true })).status, 200)
+  const log = await (await roleChanges.GET(new NextRequest(`${issuer}/api/role-changes`))).json()
+  assert.deepEqual(log.items.map((i: { role: { id: string }; detail: object }) => [i.role.id, i.detail]).reverse(),
+    [[s.guest, { isDefault: false }], [s.clerk, { isDefault: true }]])
+  assert.deepEqual(await s.claims('dave'), [['order:refund'], ['clerk']])
+  assert.equal((await (await put(s.clerk, { name: '店员' })).json()).isDefault, true, '省略时保持原样')
+  assert.equal((await role.DELETE(json('DELETE'), ctx(s.clerk))).status, 200)
+  assert.deepEqual(await s.claims('dave'), [[], []])
+})
+
+test('only the owner and admins decide what everyone receives', async () => {
+  const s = await createShop('default-guard')
+  const consoleApp = String((await one(`SELECT id FROM "Application" WHERE "tenantId" = ? AND code = 'rbac-admin'`, [s.tenantId])).id)
+  assert.deepEqual(await codeOf(await roles.POST(json('POST', { applicationId: consoleApp, code: 'x', name: 'x', isDefault: true }))), [400, 'forbidden_console_default_role'])
+  const editor = (await (await roles.POST(json('POST', { applicationId: consoleApp, code: 'editor', name: '角色维护',
+    permissionIds: (await q(`SELECT p.id FROM "Permission" p JOIN "Feature" f ON f.id = p."featureId" WHERE f."applicationId" = ? AND p.code LIKE 'role:%'`, [consoleApp])).rows.map((r) => String(r.id)) }))).json()).id
+  assert.deepEqual(await codeOf(await role.PUT(json('PUT', { name: '角色维护', isDefault: true }), ctx(editor))), [400, 'forbidden_console_default_role'])
+  await q(`INSERT INTO "UserRole" ("userId","roleId") VALUES ('bob',?),('bob',?)`, [editor, s.clerk])
+  as('bob', s.tenantId)
+  const put = async (id: string, body: object) => codeOf(await role.PUT(json('PUT', { name: 'y', ...body }), ctx(id)))
+  assert.deepEqual(await put(s.guest, { permissionIds: ['read', 'refund'] }), [403, 'forbidden_default_role'], '自己持有的权限也不能给所有人')
+  assert.deepEqual(await put(s.guest, { isDefault: false }), [403, 'forbidden_default_role'])
+  assert.deepEqual(await codeOf(await roles.POST(json('POST', { applicationId: s.appId, code: 'z', name: 'z', isDefault: true }))), [403, 'forbidden_default_role'])
+  assert.equal((await put(s.guest, { permissionIds: ['read'] }))[0], 200, '不扩大范围的修改不受影响')
+})
+
+test('people outside the organization can hold application roles, and only safe accounts are accepted', async () => {
+  const s = await createShop('outsiders')
+  const consoleApp = String((await one(`SELECT id FROM "Application" WHERE "tenantId" = ? AND code = 'rbac-admin'`, [s.tenantId])).id)
+  const builtin = String((await one(`SELECT id FROM "Role" WHERE "applicationId" = ? AND code = 'admin'`, [consoleApp])).id)
+  await q(`INSERT INTO "User" (id,name,email,"emailVerified","managedByTenantId",status) VALUES
+    ('managed','M','managed@example.test','2026-01-01','tenant_default',1),('off','O','off@example.test','2026-01-01',NULL,0)`)
+  for (const email of ['nobody@example.test', 'carol@example.test', 'managed@example.test', 'off@example.test']) {
+    assert.deepEqual(await s.add(email, [s.clerk]), [404, 'account_not_found'], `${email}：不存在、未验证、由其他组织管理、已停用都不能分配`)
+  }
+  assert.deepEqual(await s.add('DAVE@example.test', [s.clerk]), [201, undefined])
+  assert.deepEqual(await s.add('bob@example.test', [s.clerk]), [201, undefined], '成员不要求验证邮箱')
+  assert.deepEqual(await s.add('dave@example.test', [s.guest]), [201, undefined])
+  assert.deepEqual(await s.add('dave@example.test', [builtin]), [400, undefined], '角色须属于该应用')
+  assert.deepEqual(await s.add('dave@example.test', [builtin], consoleApp), [403, 'forbidden_external_console_role'])
+  assert.equal(await s.set('carol', [s.clerk]), 404, '首次分配不能绕过账号检查')
+
+  const all = await s.list()
+  assert.deepEqual(all.items.map((i: { user: { id: string; email: string }; external: boolean; roles: { code: string }[] }) =>
+    [i.user.id, i.user.email, i.external, i.roles.map((r) => r.code).sort()]), [
+    ['dave', 'd***@example.test', true, ['clerk', 'guest']], ['bob', 'bob@example.test', false, ['clerk']]])
+  assert.deepEqual([(await s.list('?search=dave@')).total, (await s.list('?search=dav')).total, (await s.list('?search=bob@')).total], [0, 1, 1])
+  const listed = await (await roles.GET(json('GET'))).json()
+  assert.ok(!JSON.stringify(listed).includes('dave@example.test'), '角色列表也不显示组织外账号的完整邮箱')
+
+  // 只改本应用；其他组织的人看不到也改不了
+  await q(`UPDATE "UserTenant" SET "tenantRole" = 'admin' WHERE "userId" = 'bob'`)
+  const before = Number((await one(`SELECT COUNT(*) AS n FROM "UserRole" WHERE "userId" = 'alice'`)).n)
+  assert.equal(await s.set('alice', [s.clerk]), 200)
+  assert.equal(Number((await one(`SELECT COUNT(*) AS n FROM "UserRole" WHERE "userId" = 'alice'`)).n), before + 1, '控制台角色保持不变')
+  const other = await createProject('outsiders-2')
+  as('alice', other.tenantId)
+  assert.equal((await s.add('dave@example.test', [s.clerk]))[0], 404)
+  assert.equal(await s.set('dave', []), 404)
+  as('bob', s.tenantId)
+  assert.equal(await s.set('dave', []), 403, '没有 user:update 权限')
+})
+
+test('looking up accounts by email is throttled', async () => {
+  const s = await createShop('lookup-limit')
+  for (let i = 0; i < 20; i++) assert.equal((await s.add(`n${i}@example.test`, [s.clerk]))[0], 404)
+  assert.equal((await s.add('dave@example.test', [s.clerk]))[0], 429)
+})
+
+test('applications can admit only people who were given a role', async () => {
+  const s = await createShop('assigned', { accessPolicy: 'role_assigned' })
+  const attempt = async (userId: string) => {
+    as(userId)
+    return errorOf(await authorize(new NextRequest(`${issuer}/oauth/authorize?${new URLSearchParams(authorizeParams(s))}`)))
+  }
+  assert.deepEqual([await attempt('alice'), await attempt('dave')], ['access_denied', 'access_denied'], '默认角色和成员身份都不算')
+  assert.equal(errorOf(await approve(s)), 'access_denied')
+  as('alice', s.tenantId)
+  await s.add('dave@example.test', [s.clerk])
+  const tokens = await login(s, 'dave')
+  as('alice', s.tenantId)
+  assert.equal(await s.set('dave', []), 200)
+  assert.equal((await refresh(s, tokens.refresh_token)).status, 400)
+  assert.equal((await readUserinfo(tokens.access_token)).status, 401)
+  as('alice', s.tenantId)
+  assert.equal((await oauth.PUT(json('PUT', { accessPolicy: 'role_asigned' }), ctx(s.appId))).status, 400, '拼错时不会变成对所有人开放')
+  assert.equal((await (await oauth.GET(json('GET'), ctx(s.appId))).json()).accessPolicy, 'role_assigned')
+  await q(`UPDATE "OAuth2Client" SET "accessPolicy" = 'future' WHERE "clientId" = ?`, [s.clientId])
+  assert.equal(await attempt('dave'), 'access_denied', '无法识别的策略按最严格处理')
 })

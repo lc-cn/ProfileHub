@@ -44,6 +44,10 @@ export const TENANT_ROUTE_PERMISSION_AUDIT = [
   { method: 'PUT', route: '/api/applications/[id]/oauth', permission: P.OAUTH_CLIENT_WRITE, governance: '—' },
   { method: 'DELETE', route: '/api/applications/[id]/oauth', permission: P.OAUTH_CLIENT_WRITE, governance: '—' },
 
+  { method: 'GET', route: '/api/applications/[id]/assignments', permission: P.ROLE_READ, governance: '—' },
+  { method: 'POST', route: '/api/applications/[id]/assignments', permission: P.USER_UPDATE, governance: 'owner|admin; 控制台角色仅 owner，且只能给成员' },
+  { method: 'PUT', route: '/api/applications/[id]/assignments/[userId]', permission: P.USER_UPDATE, governance: 'owner|admin; 控制台角色仅 owner' },
+
   { method: 'GET', route: '/api/system-config', permission: P.SYSTEM_CONFIG_READ, governance: '—' },
   { method: 'PUT', route: '/api/system-config', permission: P.SYSTEM_CONFIG_UPDATE, governance: '平台管理员' },
 
