@@ -4,6 +4,7 @@ import { resolveTenantLifecycleDisplay, type TenantLifecycleDisplay } from '@/li
 import { hashInvitationToken, newInvitationPlainToken } from '@/lib/invitation-token'
 import { OAUTH_CLIENT_TABLES } from '@/lib/oauth2/store'
 import { cancelDisabledNotices, enqueueLogoutNotices } from '@/lib/logout-notices'
+import { consumeResetToken } from '@/lib/email-token'
 import { hashPassword, isPasswordHash } from '@/lib/password'
 import { withWriteTx } from '@/lib/db-tx'
 import { bootstrapConsoleForTenant, CONSOLE_ADMIN_ROLE_CODE, CONSOLE_APPLICATION_CODE } from '@/lib/console-bootstrap'
@@ -1484,13 +1485,31 @@ export async function updateUserSelfProfile(
 
 /** 调用方须先用 confirmIdentity 确认本人 */
 export async function changeUserPassword(userId: string, newPassword: string) {
-  await withWriteTx(async (tx) => {
-    await tx.execute({
-      sql: `UPDATE "User" SET "password" = ?, "credentialVersion" = "credentialVersion" + 1, "updatedAt" = ? WHERE "id" = ?`,
-      args: [hashPassword(newPassword), nowIso(), userId],
-    })
-    await revokeUserRefreshTokens(tx, userId)
+  await withWriteTx((tx) => writePassword(tx, userId, newPassword))
+}
+
+/** 改密后，已登录的会话、下游刷新令牌和还没使用的重设链接都失效 */
+async function writePassword(tx: Transaction, userId: string, newPassword: string) {
+  await tx.execute({
+    sql: `UPDATE "User" SET "password" = ?, "credentialVersion" = "credentialVersion" + 1, "updatedAt" = ? WHERE "id" = ?`,
+    args: [hashPassword(newPassword), nowIso(), userId],
   })
+  await revokeUserRefreshTokens(tx, userId)
+  await tx.execute({ sql: `DELETE FROM "EmailToken" WHERE "userId" = ? AND "purpose" = 'reset_password'`, args: [userId] })
+}
+
+/**
+ * 凭邮件里的一次性链接重设密码。链接能打开说明邮箱属于本人，因此同时记为已验证。
+ * 链接无效、账号已停用或申请后换过邮箱时返回 null。
+ */
+export async function resetPasswordWithToken(token: string, newPassword: string) {
+  const consumed = await consumeResetToken(token)
+  if (!consumed) return null
+  await withWriteTx(async (tx) => {
+    await writePassword(tx, consumed.userId, newPassword)
+    await tx.execute({ sql: `UPDATE "User" SET "emailVerified" = COALESCE("emailVerified", ?) WHERE "id" = ?`, args: [nowIso(), consumed.userId] })
+  })
+  return consumed
 }
 
 export async function listSystemConfigs() {

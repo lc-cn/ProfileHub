@@ -90,10 +90,10 @@ const DAY = 86_400
 
 /**
  * 每个收件人和每个来源的发信上限，防止被用来骚扰他人；总量上限保护发信域名。
- * 恢复邮件按收件人单独计数：他人反复用同一邮箱申请注册时，邮箱主人仍能恢复。
+ * 各类邮件按收件人分别计数：他人反复用同一邮箱申请注册时，邮箱主人仍能恢复账号。
  */
-export function mailLimits(email: string, ip: string, kind: 'verify' | 'recovery' = 'verify'): RequestLimit[] {
-  const to = kind === 'recovery' ? 'mail-recovery' : 'mail-to'
+export function mailLimits(email: string, ip: string, kind: 'verify' | 'recovery' | 'reset' = 'verify'): RequestLimit[] {
+  const to = kind === 'verify' ? 'mail-to' : `mail-${kind}`
   return [
     { name: 'mail-ip', parts: [ip], max: 10, windowSec: WINDOW_SEC },
     { name: 'mail-ip-day', parts: [ip], max: 40, windowSec: DAY },

@@ -3,7 +3,7 @@ import { getDb } from '@/lib/db'
 
 export const EMAIL_TOKEN_MINUTES = 30
 
-type Purpose = 'register' | 'verify_email'
+type Purpose = 'register' | 'verify_email' | 'reset_password'
 type TokenData = { email: string; userId: string | null; callbackUrl: string | null }
 
 const hash = (token: string) => createHash('sha256').update(token, 'utf8').digest('hex')
@@ -46,4 +46,24 @@ export async function readRegisterEmail(token: string): Promise<string | null> {
     args: [hash(token), nowSec()],
   })
   return r.rows[0] ? String(r.rows[0].email) : null
+}
+
+/** 重设链接仍可用的条件：账号未停用，且申请后没有换过邮箱 */
+const USABLE_RESET = `"tokenHash" = ? AND "purpose" = 'reset_password' AND "expiresAt" >= ? AND EXISTS (
+  SELECT 1 FROM "User" u WHERE u."id" = "EmailToken"."userId" AND u."status" = 1 AND LOWER(u."email") = LOWER("EmailToken"."email"))`
+
+/** 重设链接对应的邮箱，不作废链接 */
+export async function readResetEmail(token: string): Promise<string | null> {
+  const r = await getDb().execute({ sql: `SELECT "email" FROM "EmailToken" WHERE ${USABLE_RESET}`, args: [hash(token), nowSec()] })
+  return r.rows[0] ? String(r.rows[0].email) : null
+}
+
+/** 取出并作废重设链接；并发提交时只有一次成功 */
+export async function consumeResetToken(token: string): Promise<{ userId: string; callbackUrl: string | null } | null> {
+  const r = await getDb().execute({
+    sql: `DELETE FROM "EmailToken" WHERE ${USABLE_RESET} RETURNING "userId","callbackUrl"`,
+    args: [hash(token), nowSec()],
+  })
+  const row = r.rows[0]
+  return row ? { userId: String(row.userId), callbackUrl: row.callbackUrl == null ? null : String(row.callbackUrl) } : null
 }

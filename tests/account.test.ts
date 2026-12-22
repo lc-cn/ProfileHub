@@ -45,11 +45,14 @@ const passkey = await import('../src/app/api/webauthn/credentials/[id]/route.ts'
 const loginOptions = await import('../src/app/api/auth/passkey/login-options/route.ts')
 const loginVerify = await import('../src/app/api/auth/passkey/login-verify/route.ts')
 const recoveryRequest = await import('../src/app/api/auth/mfa/recovery/request/route.ts')
+const resetStart = await import('../src/app/api/auth/password-reset/start/route.ts')
+const resetComplete = await import('../src/app/api/auth/password-reset/complete/route.ts')
 const totpPrepare = await import('../src/app/api/security/mfa/totp/prepare/route.ts')
 const tenants = await import('../src/app/api/tenants/route.ts')
 const data = await import('../src/lib/data-access.ts')
 const security = await import('../src/lib/security-data-access.ts')
-const { hashPassword } = await import('../src/lib/password.ts')
+const { createEmailToken } = await import('../src/lib/email-token.ts')
+const { hashPassword, verifyLoginPassword } = await import('../src/lib/password.ts')
 const { mailLimits, newAccountLimits, reserveRequest } = await import('../src/lib/failure-limit.ts')
 
 const globals = globalThis as unknown as { libsql?: Client }
@@ -205,6 +208,61 @@ test('a mail that could not be sent is reported, without revealing who has an ac
   failures.push(await recoveryRequest.POST(req('POST')))
   for (const res of failures) assert.deepEqual([res.status, (await res.json()).error], [500, '邮件发送失败，请稍后再试'])
   assert.equal((await data.getUserByIdGlobal('alice'))?.email, 'alice@example.test')
+})
+
+test('a forgotten password can be reset once by the owner of the mailbox, ending every session', async () => {
+  await q(`INSERT INTO "OAuth2RefreshToken" (id,"tokenHash","clientId","userId",scope,"expiresAt") VALUES ('r','h','c','alice','openid','2099-01-01')`)
+  const ask = (email: string) => resetStart.POST(req('POST', { email, callbackUrl: '/oauth/authorize?client_id=x' }))
+  for (let i = 0; i < 2; i++) assert.equal((await ask('ALICE@example.test')).status, 200)
+  assert.equal(mails[0].to, 'alice@example.test')
+  const [first, second] = mails.map(linkToken)
+  const set = (token: string, newPassword = 'brand-new-password') => resetComplete.POST(req('POST', { token, password: newPassword }))
+  assert.equal((await set(first, 'short')).status, 400)
+  const results = await Promise.all([set(first), set(first)])
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 400])
+  const done = results.find((r) => r.status === 200)!
+  assert.equal(done.cookies.getAll().length, 0, '不自动登录')
+  assert.equal((await done.json()).callbackUrl, '/oauth/authorize?client_id=x')
+  assert.equal((await set(second)).status, 400, '其余链接一并失效')
+
+  const user = (await q(`SELECT * FROM "User" WHERE id = 'alice'`)).rows[0]
+  assert.ok(verifyLoginPassword(String(user.password), 'brand-new-password'))
+  assert.equal(Number(user.credentialVersion), 1)
+  assert.ok(user.emailVerified)
+  assert.ok((await q(`SELECT "revokedAt" FROM "OAuth2RefreshToken" WHERE id = 'r'`)).rows[0].revokedAt)
+  await q('DELETE FROM "OAuth2RefreshToken"')
+})
+
+test('asking for a reset reveals nothing, and links die with the account state they were issued for', async () => {
+  await q(`UPDATE "User" SET "status" = 0 WHERE id = 'bob'`)
+  const answers = []
+  for (const email of ['alice@example.test', 'nobody@example.test', 'bob@example.test']) {
+    const res = await resetStart.POST(req('POST', { email }))
+    answers.push(`${res.status} ${await res.text()}`)
+  }
+  assert.equal(new Set(answers).size, 1)
+  assert.equal(mails.length, 3)
+  assert.deepEqual(mails.map((m) => m.text.includes('token=')), [true, false, false])
+
+  const token = linkToken(mails[0])
+  const attempt = async (value = token) => (await resetComplete.POST(req('POST', { token: value, password: 'brand-new-password' }))).status
+  await q(`UPDATE "User" SET "email" = 'moved@example.test' WHERE id = 'alice'`)
+  assert.equal(await attempt(), 400)
+  await q(`UPDATE "User" SET "email" = 'alice@example.test', "status" = 0 WHERE id = 'alice'`)
+  assert.equal(await attempt(), 400)
+  await q(`UPDATE "User" SET "status" = 1 WHERE id = 'alice'`)
+  const register = await createEmailToken('register', { email: 'alice@example.test', userId: null, callbackUrl: null })
+  const verify = await createEmailToken('verify_email', { email: 'alice@example.test', userId: 'alice', callbackUrl: null })
+  assert.deepEqual([await attempt(register), await attempt(verify)], [400, 400], '其他用途的链接不能重设密码')
+  await data.changeUserPassword('alice', 'changed-elsewhere')
+  assert.equal(await attempt(), 400, '已经改过密码')
+
+  mailOn = false
+  assert.equal((await resetStart.POST(req('POST', { email: 'alice@example.test' }))).status, 403)
+  mailOn = true
+  mailFails = true
+  assert.equal((await resetStart.POST(req('POST', { email: 'alice@example.test' }))).status, 500)
+  assert.equal((await resetStart.POST(req('POST', { email: 'alice@example.test' }, ''))).status, 400)
 })
 
 test('organization admins cannot reuse an email in another letter case', async () => {

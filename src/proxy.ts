@@ -63,7 +63,7 @@ const withAuth = auth((req) => {
     return NextResponse.next()
   }
   // 恢复和注册页面供未登录的用户使用，由邮件链接中的一次性凭据保护
-  if (pathname.startsWith('/docs') || pathname === '/recover/mfa' || pathname === '/register') {
+  if (pathname.startsWith('/docs') || pathname === '/recover/mfa' || pathname === '/register' || pathname === '/reset-password') {
     return NextResponse.next()
   }
   if (
