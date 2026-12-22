@@ -15,7 +15,7 @@ export function rememberedListHref(path: string) {
   }
 }
 
-function writeParams(changes: Record<string, string>, mode: 'push' | 'replace') {
+export function writeParams(changes: Record<string, string>, mode: 'push' | 'replace') {
   const params = new URLSearchParams(window.location.search)
   for (const [key, value] of Object.entries(changes)) {
     if (value) params.set(key, value)

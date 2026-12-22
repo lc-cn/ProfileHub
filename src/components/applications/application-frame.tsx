@@ -32,7 +32,7 @@ export function ApplicationFrame({ id, name, description, enabled, children }: {
         label={name}
         tabs={APPLICATION_TABS.filter((tab) => can(tab.permission)).map((tab) => {
           const href = `/applications/${id}/${tab.segment}`
-          return { href, label: t(tab.labelKey), active: pathname === href }
+          return { href, label: t(tab.labelKey), active: pathname === href || pathname.startsWith(`${href}/`) }
         })}
       />
       {children}

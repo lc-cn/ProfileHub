@@ -40,6 +40,10 @@ export const addAssignmentBody = z.object({ email: emailField, roleIds: assigned
 /** 把某人在本应用的角色改为给定列表，空列表表示全部收回 */
 export const setAssignmentBody = z.object({ roleIds: assignedRoleIds, expiresAt, previousRoleIds: idList('原有角色') })
 
+/** 清单内容由 permission-manifest.ts 校验，以便指出出错的位置 */
+export const previewManifestBody = z.object({ manifest: z.unknown() })
+export const applyManifestBody = z.object({ manifest: z.unknown(), fingerprint: z.string({ error: '请先查看差异' }).length(64, '请先查看差异') })
+
 const userFields = {
   name: requiredText('姓名'),
   email: emailField,

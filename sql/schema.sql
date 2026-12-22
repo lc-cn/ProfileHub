@@ -142,6 +142,7 @@ CREATE TABLE IF NOT EXISTS "Application" (
     "description" TEXT,
     "status" BOOLEAN NOT NULL DEFAULT true,
     "tenantId" TEXT NOT NULL,
+    "permissionManifestJson" TEXT,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "Application_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant" ("id") ON DELETE RESTRICT ON UPDATE CASCADE
@@ -191,6 +192,7 @@ CREATE TABLE IF NOT EXISTS "Permission" (
     "code" TEXT NOT NULL,
     "description" TEXT,
     "featureId" TEXT NOT NULL,
+    "disabledAt" DATETIME,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "Permission_featureId_fkey" FOREIGN KEY ("featureId") REFERENCES "Feature" ("id") ON DELETE CASCADE ON UPDATE CASCADE
@@ -241,6 +243,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "Role_applicationId_default_key" ON "Role"("ap
 CREATE INDEX IF NOT EXISTS "UserRole_expiresAt_idx" ON "UserRole"("expiresAt") WHERE "expiresAt" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "Role_tenantId_idx" ON "Role"("tenantId");
 CREATE INDEX IF NOT EXISTS "RoleChangeLog_tenantId_createdAt_idx" ON "RoleChangeLog"("tenantId", "createdAt");
+CREATE INDEX IF NOT EXISTS "RoleChangeLog_target_role_idx" ON "RoleChangeLog"("targetUserId", "roleId");
 CREATE UNIQUE INDEX IF NOT EXISTS "Application_tenantId_name_key" ON "Application"("tenantId", "name");
 CREATE UNIQUE INDEX IF NOT EXISTS "Application_tenantId_code_key" ON "Application"("tenantId", "code");
 CREATE UNIQUE INDEX IF NOT EXISTS "OAuth2Client_applicationId_key" ON "OAuth2Client"("applicationId");

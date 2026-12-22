@@ -39,6 +39,9 @@ const feature = await import('../src/app/api/features/[id]/route.ts')
 const assignments = await import('../src/app/api/applications/[id]/assignments/route.ts')
 const assignment = await import('../src/app/api/applications/[id]/assignments/[userId]/route.ts')
 const roleChanges = await import('../src/app/api/role-changes/route.ts')
+const manifestRoute = await import('../src/app/api/applications/[id]/manifest/route.ts')
+const holdersRoute = await import('../src/app/api/applications/[id]/permission-holders/route.ts')
+const accessRoute = await import('../src/app/api/users/[id]/access/route.ts')
 const tenants = await import('../src/app/api/tenants/route.ts')
 const applications = await import('../src/app/api/applications/route.ts')
 const application = await import('../src/app/api/applications/[id]/route.ts')
@@ -427,7 +430,7 @@ test('health reports readiness without details', async (t) => {
 test('deployment upgrades old, partly migrated and empty databases, and can be repeated', async () => {
   const { deployDatabase } = await import('../scripts/deploy-db.mjs')
   const schema = await readFile(new URL('../sql/schema.sql', import.meta.url), 'utf8')
-  const before010 = schema.replace(/^ +"(accessPolicy|previousClientSecret\w+|platformLockedAt|managedByTenantId|authTime|backchannelLogoutUri|platformDisabledAt)".*\n/gm, '')
+  const before010 = schema.replace(/^ +"(accessPolicy|previousClientSecret\w+|platformLockedAt|managedByTenantId|authTime|backchannelLogoutUri|platformDisabledAt|permissionManifestJson|disabledAt)".*\n/gm, '')
     .replace(/CREATE TABLE IF NOT EXISTS "Role" \([^;]+;/, (table) => table.replace(/^ +"(applicationId|code|isDefault)".*\n/gm, '').replace(/,\n +CONSTRAINT "Role_applicationId_fkey".*/, ''))
     .replace(/CREATE[^;]+"RoleChangeLog"[^;]+;/g, '')
     .replace(/CREATE UNIQUE INDEX IF NOT EXISTS "Role_applicationId_name_key"[^;]+;/, 'CREATE UNIQUE INDEX "Role_tenantId_name_key" ON "Role"("tenantId", "name");')
@@ -455,7 +458,7 @@ test('deployment upgrades old, partly migrated and empty databases, and can be r
     assert.equal((await old.execute('SELECT "accessPolicy" FROM "OAuth2Client"')).rows[0].accessPolicy, 'anyone')
     assert.deepEqual([await count(old, 'Permission'), await count(old, 'RolePermission'), await count(old, 'UserRole')], [22, 22, 1])
     await deployDatabase(old, () => {})
-    assert.deepEqual([await count(old, 'SchemaMigration'), await count(old, 'Application'), await count(old, 'Permission')], [7, 2, 22])
+    assert.deepEqual([await count(old, 'SchemaMigration'), await count(old, 'Application'), await count(old, 'Permission')], [8, 2, 22])
     // 升级前登录过哪些应用没有记录，按全部登录过处理
     assert.equal(await count(old, 'OAuth2Grant'), 1)
   })
@@ -969,4 +972,165 @@ test('adding never shortens a role, editing sets the exact expiry, and stale edi
   assert.deepEqual(await s.change('bob', stale), [409, 'roles_changed'])
   assert.deepEqual(await codeOf(await user.PUT(json('PUT', { name: String((await one(`SELECT name FROM "User" WHERE id = 'bob'`)).name), email: 'bob@example.test', ...stale }), ctx('bob'))), [409, 'roles_changed'])
   assert.equal((await s.change('bob', { ...stale, previousRoleIds: [] }))[0], 200)
+})
+
+type Declared = Record<string, string>
+/** 每个模块写成 { 权限编码: 名称 }，每个角色写成 [编码, 名称, 权限编码[]] */
+const manifestOf = (modules: Record<string, Declared>, declaredRoles: [string, string, string[]][] = []) => ({
+  modules: Object.entries(modules).map(([code, items]) => ({ code, name: code, permissions: Object.entries(items).map(([c, name]) => ({ code: c, name })) })),
+  roles: declaredRoles.map(([code, name, codes]) => ({ code, name, permissions: codes })),
+})
+
+function manifestClient(appId: string) {
+  const preview = async (manifest: unknown) => (await manifestRoute.POST(json('POST', { manifest }), ctx(appId))).json()
+  const apply = async (manifest: unknown, fingerprint: string) => codeOf(await manifestRoute.PUT(json('PUT', { manifest, fingerprint }), ctx(appId)))
+  const run = async (manifest: unknown) => {
+    const plan = await preview(manifest)
+    assert.deepEqual(await apply(manifest, plan.fingerprint), [200, undefined])
+    return plan
+  }
+  const kinds = (plan: { changes: { kind: string; code: string }[] }) => plan.changes.map((change) => `${change.kind} ${change.code}`)
+  return { preview, apply, run, kinds }
+}
+
+test('importing a manifest shows the difference first, then follows the application', async () => {
+  const s = await createShop('manifest')
+  const m = manifestClient(s.appId)
+  const first = manifestOf({ orders: { 'order:read': 'Read', 'order:export': '导出' }, stock: { 'stock:edit': '改库存' } },
+    [['keeper', '库管', ['stock:edit', 'order:read']]])
+  const plan = await m.preview(first)
+  assert.deepEqual(m.kinds(plan), ['module_added stock', 'permission_added order:export', 'permission_added stock:edit', 'role_added keeper'])
+  assert.deepEqual(plan.changes.find((c: { code: string }) => c.code === 'stock:edit').roles, ['库管'])
+  assert.deepEqual(plan.untouched, { permissions: 1, roles: 2 })
+  assert.equal((await one(`SELECT COUNT(*) AS n FROM "Permission" WHERE "code" = 'stock:edit'`)).n, 0, '预览不改动数据')
+  assert.deepEqual(await m.apply(first, plan.fingerprint), [200, undefined])
+  const keeper = String((await one(`SELECT id FROM "Role" WHERE "code" = 'keeper' AND "applicationId" = ?`, [s.appId])).id)
+  await s.add('dave@example.test', [keeper])
+  assert.deepEqual(await s.claims('dave'), [['order:read', 'stock:edit'], ['keeper']])
+  assert.equal((await m.preview(first)).upToDate, true)
+
+  // 不再声明的权限停用：角色里保留，但不再返回；没有改过的角色跟随清单。自建的 order:refund 和角色不动
+  const second = manifestOf({ orders: { 'order:read': '查看订单', 'order:export': '导出' }, stock: { 'stock:view': '看库存' } },
+    [['keeper', '仓库管理员', ['stock:view', 'order:read']]])
+  const next = await m.preview(second)
+  assert.deepEqual(m.kinds(next), ['permission_updated order:read', 'permission_added stock:view', 'permission_disabled stock:edit', 'role_updated keeper'])
+  const disabled = next.changes[2]
+  assert.deepEqual([disabled.roles, disabled.people, disabled.everyone], [['库管'], 1, false])
+  await q('DELETE FROM "RoleChangeLog"')
+  await m.run(second)
+  assert.deepEqual(await s.claims('dave'), [['order:read', 'stock:view'], ['keeper']])
+  assert.deepEqual(JSON.parse(String((await one(`SELECT "detailJson" FROM "RoleChangeLog"`)).detailJson)),
+    { added: ['stock:view'], previousName: '库管', disabled: ['stock:edit'] })
+  const stockEdit = String((await one(`SELECT p.id FROM "Permission" p JOIN "Feature" f ON f.id = p."featureId" WHERE p."code" = 'stock:edit' AND f."applicationId" = ?`, [s.appId])).id)
+  assert.equal((await one(`SELECT COUNT(*) AS n FROM "RolePermission" WHERE "permissionId" = ?`, [stockEdit])).n, 1)
+  assert.deepEqual(await codeOf(await role.PUT(json('PUT', { name: '店员', permissionIds: ['refund', stockEdit] }), ctx(s.clerk))), [400, 'permission_disabled'])
+  assert.equal((await role.PUT(json('PUT', { name: '仓库管理员' }), ctx(keeper))).status, 200, '已含停用权限的角色仍可编辑')
+
+  // 重新声明后恢复；清单里的角色不要它时，恢复的同时移出角色，不会悄悄还给持有人
+  const third = manifestOf({ orders: { 'order:read': '查看订单', 'order:export': '导出' }, stock: { 'stock:view': '看库存', 'stock:edit': '改库存' } },
+    [['keeper', '仓库管理员', ['stock:view', 'order:read']]])
+  const restored = await m.run(third)
+  assert.deepEqual(m.kinds(restored), ['permission_restored stock:edit', 'role_updated keeper'])
+  assert.deepEqual([restored.changes[0].roles, restored.changes[0].people], [[], 0])
+  assert.deepEqual(await s.claims('dave'), [['order:read', 'stock:view'], ['keeper']])
+})
+
+test('a manifest never overrides what was changed in the console', async () => {
+  const s = await createShop('manifest-manual')
+  const m = manifestClient(s.appId)
+  const declare = (extra: Declared, codes: string[], name = '库管') => manifestOf({ stock: { 'stock:view': '看库存', 'stock:edit': '改库存', ...extra } },
+    [['keeper', name, codes], ['temp', '临时工', ['stock:view']]])
+  await m.run(declare({}, ['stock:view']))
+  const roleId = async (code: string) => String((await one(`SELECT id FROM "Role" WHERE "code" = ? AND "applicationId" = ?`, [code, s.appId])).id)
+  const [keeper, temp] = [await roleId('keeper'), await roleId('temp')]
+  const stock = await one(`SELECT p.id, f.id AS f FROM "Permission" p JOIN "Feature" f ON f.id = p."featureId" WHERE p."code" = 'stock:view' AND f."applicationId" = ?`, [s.appId])
+  const [view, feature] = [String(stock.id), String(stock.f)]
+  assert.equal((await role.PUT(json('PUT', { name: '老王专用', permissionIds: [view, 'refund'] }), ctx(keeper))).status, 200)
+  assert.equal((await permission.PUT(json('PUT', { name: '自己起的名', code: 'stock:view', featureId: feature }), ctx(view))).status, 200)
+  assert.equal((await role.DELETE(json('DELETE'), ctx(temp))).status, 200)
+
+  const next = declare({ 'stock:count': '盘点' }, ['stock:view', 'stock:count'], '仓管')
+  const plan = await m.run(next)
+  assert.deepEqual(m.kinds(plan), ['permission_added stock:count'])
+  assert.deepEqual(plan.kept.map((k: { kind: string; reason: string; missing?: string[] }) => [k.kind, k.reason, k.missing]), [
+    ['permission', 'edited', undefined], ['role', 'deleted', undefined], ['role', 'edited', ['stock:count']],
+  ])
+  const again = await m.preview(next)
+  assert.deepEqual([again.changes, again.upToDate, again.kept.length], [[], true, 3], '保留的内容以后仍会提示')
+  const held = await db.execute({ sql: `SELECT p."code" FROM "RolePermission" rp JOIN "Permission" p ON p.id = rp."permissionId" WHERE rp."roleId" = ? ORDER BY 1`, args: [keeper] })
+  assert.deepEqual(held.rows.map((r) => r.code), ['order:refund', 'stock:view'])
+})
+
+test('a manifest is refused when it is stale, conflicting, malformed or sent by the wrong person', async () => {
+  const s = await createShop('manifest-guard')
+  const m = manifestClient(s.appId)
+  const manifest = manifestOf({ stock: { 'stock:view': '看库存' } }, [['keeper', '库管', ['stock:view']]])
+  const { fingerprint } = await m.preview(manifest)
+  assert.deepEqual(await m.apply(manifestOf({ stock: { 'stock:view': '看库存', 'stock:all': '全部' } }), fingerprint), [409, 'manifest_changed'], '不能用看过的差异导入另一份清单')
+  await q(`INSERT INTO "Feature" (id,name,code,"applicationId") VALUES ('mine','我的','stock',?)`, [s.appId])
+  assert.deepEqual(await m.apply(manifest, fingerprint), [409, 'manifest_changed'])
+
+  const clash = manifestOf({ stock: { 'stock:view': '看库存' } }, [['keeper', '店员', []]])
+  const plan = await m.preview(clash)
+  assert.deepEqual(plan.conflicts, [{ kind: 'role_name', value: '店员' }])
+  assert.deepEqual(await m.apply(clash, plan.fingerprint), [409, 'manifest_conflict'])
+
+  for (const [bad, pattern] of [
+    [null, /格式不正确/], [{}, /modules/], [{ ...manifest, defaultRole: 'x' }, /defaultRole/],
+    [manifestOf({ a: { x: '1' }, b: { x: '2' } }), /x 重复/], [manifestOf({ a: {} }, [['r', 'R', ['nope']]]), /nope/],
+    [manifestOf({ a: { x: '' } }), /modules\[1\]\.permissions\[1\]\.name/],
+  ] as const) {
+    const response = await manifestRoute.POST(json('POST', { manifest: bad }), ctx(s.appId))
+    assert.equal(response.status, 400)
+    assert.match((await response.json()).error, pattern)
+  }
+
+  const consoleApp = String((await one(`SELECT id FROM "Application" WHERE "tenantId" = ? AND "code" = 'rbac-admin'`, [s.tenantId])).id)
+  assert.deepEqual(await codeOf(await manifestRoute.POST(json('POST', { manifest }), ctx(consoleApp))), [403, 'forbidden_console_catalog'])
+  const builtin = String((await one(`SELECT id FROM "Role" WHERE "applicationId" = ? AND "code" = 'admin'`, [consoleApp])).id)
+  await s.add('bob@example.test', [builtin], consoleApp)
+  as('bob', s.tenantId)
+  for (const response of [await manifestRoute.POST(json('POST', { manifest }), ctx(s.appId)), await manifestRoute.PUT(json('PUT', { manifest, fingerprint }), ctx(s.appId))]) {
+    assert.equal(response.status, 403, '普通成员即使有全部控制台权限也不能导入')
+  }
+  const other = await createProject('manifest-other')
+  as('alice', s.tenantId)
+  assert.equal((await manifestRoute.POST(json('POST', { manifest }), ctx(other.appId))).status, 404)
+})
+
+test('access queries answer who holds a permission and why someone does or does not', async () => {
+  const s = await createShop('who')
+  const who = async (permissionId: string, appId = s.appId) =>
+    holdersRoute.GET(new NextRequest(`${issuer}/api/test?permissionId=${permissionId}`), ctx(appId))
+  const access = async (userId: string) => {
+    const response = await accessRoute.GET(json('GET'), ctx(userId))
+    if (response.status !== 200) return response.status
+    const shop = (await response.json()).find((a: { application: { id: string } }) => a.application.id === s.appId)
+    return [shop.roles.map((r: { name: string }) => r.name), shop.defaultRole?.name ?? null,
+      shop.permissions.map((p: { code: string; granted: boolean; roles: string[] }) => [p.code, p.granted, p.roles])]
+  }
+  await s.add('dave@example.test', [s.clerk, s.guest], s.appId, inDays(7))
+  const refund = await (await who('refund')).json()
+  assert.deepEqual([refund.total, refund.byDefault, refund.roles.map((r: { name: string }) => r.name)], [1, null, ['店员']])
+  const [dave] = refund.items
+  assert.deepEqual([dave.user.id, dave.external, dave.via.length, dave.via[0].grantedBy.id, dave.roleIds.length], ['dave', true, 1, 'alice', 2])
+  assert.notEqual(dave.user.email, 'dave@example.test', '组织外的邮箱只显示一部分')
+  const read = await (await who('read')).json()
+  assert.deepEqual([read.total, read.byDefault], [1, { role: '访客', members: 2 }])
+
+  assert.deepEqual(await access('bob'), [[], '访客', [['order:read', true, ['访客']], ['order:refund', false, ['店员']]]])
+  await s.add('bob@example.test', [s.clerk])
+  assert.deepEqual(await access('bob'), [['店员'], null, [['order:read', false, ['访客']], ['order:refund', true, ['店员']]]])
+  await s.expire('bob')
+  assert.equal((await access('bob') as unknown[])[1], '访客')
+  await s.expire('dave')
+  assert.equal((await (await who('refund')).json()).total, 0, '到期的不算')
+
+  assert.equal(await access('dave'), 404, '只能查本组织成员')
+  const other = await createProject('who-other')
+  as('alice', s.tenantId)
+  assert.equal((await who('refund', other.appId)).status, 404)
+  assert.equal((await who('nope')).status, 404)
+  as('bob', s.tenantId)
+  assert.deepEqual([(await who('read')).status, await access('bob')], [403, 403])
 })

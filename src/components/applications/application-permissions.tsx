@@ -1,7 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { Layers, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react'
+import Link from 'next/link'
+import { FileUp, Layers, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react'
 import { BulkBar, BulkConfirmDialog, type BulkItem } from '@/components/common/bulk-actions'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { DataTable, type Column } from '@/components/common/data-table'
@@ -12,6 +13,7 @@ import { RowActions } from '@/components/common/row-actions'
 import { SearchInput } from '@/components/common/search-input'
 import { ListSkeleton, LoadFailed, NoResults, StatePanel } from '@/components/common/states'
 import { useManagementAccess } from '@/components/tenant/management-access'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardTitle } from '@/components/ui/card'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -25,7 +27,7 @@ import { useI18n } from '@/i18n/context'
 import { PermissionCodes } from '@/lib/permission-codes'
 import { requestJson } from '@/lib/request-json'
 
-type Permission = { id: string; name: string; code: string; description?: string | null; featureId: string }
+type Permission = { id: string; name: string; code: string; description?: string | null; featureId: string; disabled: boolean }
 type Module = { id: string; name: string; code: string; description?: string | null; createdAt: string; permissions: Permission[] }
 
 /** 应用的功能模块和权限。system 为控制台自身的应用，只能查看。 */
@@ -40,6 +42,8 @@ export function ApplicationPermissions({ applicationId, system }: { applicationI
   const canCreateModule = can(PermissionCodes.FEATURE_CREATE)
   const canEditModule = can(PermissionCodes.FEATURE_UPDATE)
   const canDeleteModule = can(PermissionCodes.FEATURE_DELETE)
+
+  const canImport = access.manager && [canCreate, canEdit, canCreateModule, canEditModule, can(PermissionCodes.ROLE_CREATE), can(PermissionCodes.ROLE_UPDATE)].every(Boolean)
 
   const { data, loading, failed, reload } = useResource<Module[]>(`/api/features?applicationId=${encodeURIComponent(applicationId)}`)
   const [search, setSearch] = useState('')
@@ -92,8 +96,25 @@ export function ApplicationPermissions({ applicationId, system }: { applicationI
     </Button>
   ) : null
 
+  const importLink = canImport ? (
+    <Button asChild variant="outline">
+      <Link href={`/applications/${applicationId}/permissions/import`}><FileUp className="size-4" aria-hidden />{t('manifest.import')}</Link>
+    </Button>
+  ) : null
+
   const columns: Column<Permission>[] = [
-    { key: 'name', header: t('permissions.colName'), role: 'title', cell: (item) => item.name, className: 'md:w-1/4' },
+    {
+      key: 'name',
+      header: t('permissions.colName'),
+      role: 'title',
+      cell: (item) => (
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="min-w-0 break-words">{item.name}</span>
+          {item.disabled ? <Badge variant="warning" title={t('manifest.disabledHint')}>{t('manifest.disabled')}</Badge> : null}
+        </span>
+      ),
+      className: 'md:w-1/4',
+    },
     { key: 'code', header: t('permissions.colCode'), cell: (item) => item.code, className: 'font-mono text-[0.8125rem] text-muted-foreground md:w-1/4' },
     { key: 'description', header: t('permissions.colDesc'), cell: (item) => item.description, className: 'text-muted-foreground' },
     ...(canEdit || canDelete ? [{
@@ -120,7 +141,7 @@ export function ApplicationPermissions({ applicationId, system }: { applicationI
         <p role="status" className="text-[0.8125rem] tabular-nums text-muted-foreground sm:ml-2">
           {data ? t('console.permissionTotals', { modules: visible.length, count: visiblePermissions.length }) : ''}
         </p>
-        {modules.length > 0 ? <div className="ml-auto">{createModule}</div> : null}
+        {modules.length > 0 ? <div className="ml-auto flex flex-wrap gap-2">{importLink}{createModule}</div> : null}
       </div>
       {system ? <p className="rounded-xl bg-muted px-4 py-3 text-sm text-muted-foreground">{t('console.systemReadOnly')}</p> : null}
 
@@ -129,7 +150,7 @@ export function ApplicationPermissions({ applicationId, system }: { applicationI
       ) : !data ? (
         <Card className="px-4 py-2 sm:px-6"><ListSkeleton /></Card>
       ) : modules.length === 0 ? (
-        <Card><StatePanel icon={Layers} title={t('ui.featuresEmptyTitle')} description={t('ui.featuresEmptyDesc')} action={createModule} /></Card>
+        <Card><StatePanel icon={Layers} title={t('ui.featuresEmptyTitle')} description={t('ui.featuresEmptyDesc')} action={<div className="flex flex-wrap justify-center gap-2">{importLink}{createModule}</div>} /></Card>
       ) : visible.length === 0 ? (
         <Card><NoResults onClear={() => setSearch('')} /></Card>
       ) : (

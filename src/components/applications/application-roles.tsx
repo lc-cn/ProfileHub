@@ -10,6 +10,7 @@ import { RowActions } from '@/components/common/row-actions'
 import { SearchInput } from '@/components/common/search-input'
 import { ListSkeleton, LoadFailed, StatePanel } from '@/components/common/states'
 import { RoleAssignments } from '@/components/applications/role-assignments'
+import { RoleMatrix } from '@/components/applications/role-matrix'
 import { useManagementAccess } from '@/components/tenant/management-access'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -25,7 +26,7 @@ import { CONSOLE_ADMIN_ROLE_CODE } from '@/lib/console-bootstrap'
 import { PermissionCodes } from '@/lib/permission-codes'
 import { requestJson } from '@/lib/request-json'
 
-type Permission = { id: string; name: string; code: string; feature?: { name: string; application?: { id: string } } }
+type Permission = { id: string; name: string; code: string; disabled: boolean; feature?: { name: string; application?: { id: string } } }
 type Role = {
   id: string
   name: string
@@ -73,7 +74,10 @@ export function ApplicationRoles({ applicationId, system }: { applicationId: str
   })
 
   const applicationPermissions = (permissions.data ?? []).filter((permission) => permission.feature?.application?.id === applicationId)
+  // 停用的权限不能再加入角色，已有的仍显示，避免保存时被悄悄移除
+  const heldIds = new Set(editing?.permissions.map((entry) => entry.permission.id))
   const visiblePermissions = applicationPermissions
+    .filter((permission) => !permission.disabled || heldIds.has(permission.id))
     .filter((permission) =>
       `${permission.name} ${permission.code} ${permission.feature?.name}`.toLowerCase().includes(permissionFilter.trim().toLowerCase())
     )
@@ -120,7 +124,7 @@ export function ApplicationRoles({ applicationId, system }: { applicationId: str
     { key: 'code', header: t('roles.colCode'), cell: (role) => role.code, className: 'font-mono text-[0.8125rem] text-muted-foreground' },
     { key: 'description', header: t('roles.colDesc'), cell: (role) => role.description, className: 'text-muted-foreground md:min-w-40' },
     { key: 'users', header: t('roles.colAssigned'), numeric: true, cell: (role) => role.users.length },
-    { key: 'permissions', header: t('roles.colPerms'), numeric: true, cell: (role) => role.permissions.length },
+    { key: 'permissions', header: t('roles.colPerms'), numeric: true, cell: (role) => role.permissions.filter((entry) => !entry.permission.disabled).length },
     ...(canEdit || canDelete ? [{
       key: 'actions',
       header: t('common.operation'),
@@ -170,6 +174,10 @@ export function ApplicationRoles({ applicationId, system }: { applicationId: str
           canAssign={governs && access.can(PermissionCodes.USER_UPDATE)}
           onChanged={reload}
         />
+      ) : null}
+
+      {roles.length > 0 && applicationPermissions.length > 0 ? (
+        <RoleMatrix applicationId={applicationId} roles={roles} permissions={applicationPermissions.filter((permission) => !permission.disabled)} />
       ) : null}
 
       {legacy.length > 0 ? (
@@ -252,7 +260,7 @@ export function ApplicationRoles({ applicationId, system }: { applicationId: str
                     />
                     <span className="min-w-0 break-words">
                       <span className="block text-xs text-muted-foreground">{permission.feature?.name}</span>
-                      <span className="block font-medium">{permission.name}</span>
+                      <span className="block font-medium">{permission.name}{permission.disabled ? <Badge variant="warning" className="ml-2">{t('manifest.disabled')}</Badge> : null}</span>
                       <span className="block font-mono text-xs text-muted-foreground">{permission.code}</span>
                     </span>
                   </label>
