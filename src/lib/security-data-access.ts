@@ -413,9 +413,22 @@ export async function mfaRecoveryWindow(userId: string, wait: boolean, db: Pick<
   return { created, from, until: new Date(from.getTime() + (wait ? 48 : 1) * 3600_000) }
 }
 
-/** 登记恢复链接，之前的链接作废。须在邮件发出之后调用，没有发出的申请不开始计时 */
-export async function insertMfaRecoveryToken(userId: string, tokenHash: string, wait: boolean): Promise<void> {
-  await withWriteTx(async (tx) => {
+/**
+ * 登记恢复链接，之前的链接作废。须在邮件发出之后调用，没有发出的申请不开始计时。
+ * `user` 是确认身份时读到的账号；此后密码或邮箱变了、账号被停用时不登记，返回 false。
+ */
+export async function insertMfaRecoveryToken(
+  user: { id: string; email: string; password: string | null },
+  tokenHash: string,
+  wait: boolean
+): Promise<boolean> {
+  const userId = user.id
+  return withWriteTx(async (tx) => {
+    const same = await tx.execute({
+      sql: `SELECT 1 FROM "User" WHERE "id" = ? AND "password" IS ? AND "email" = ? AND "status" = 1`,
+      args: [userId, user.password, user.email],
+    })
+    if (!same.rows.length) return false
     // 发邮件期间本人可能已取消原来的申请，因此重新计算
     const { created, until } = await mfaRecoveryWindow(userId, wait, tx)
     await tx.execute({ sql: `DELETE FROM "MfaRecoveryToken" WHERE "userId" = ?`, args: [userId] })
@@ -423,6 +436,7 @@ export async function insertMfaRecoveryToken(userId: string, tokenHash: string, 
       sql: `INSERT INTO "MfaRecoveryToken" ("id","userId","tokenHash","expiresAt","createdAt") VALUES (?,?,?,?,?)`,
       args: [newId(), userId, tokenHash, until.toISOString(), created.toISOString()],
     })
+    return true
   })
 }
 

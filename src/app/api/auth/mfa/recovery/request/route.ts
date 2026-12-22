@@ -32,15 +32,15 @@ export async function POST(req: NextRequest) {
     }
 
     const session = await auth()
-    let userId: string
+    let user: Awaited<ReturnType<typeof getUserByIdGlobal>>
     let wait = false
 
     const byPassword = typeof body.password === 'string' && body.password !== ''
     if (!byPassword && session?.mfaPending && session.user?.id) {
-      if ((await getUserByIdGlobal(session.user.id))?.password?.trim()) {
+      user = await getUserByIdGlobal(session.user.id)
+      if (user?.password?.trim()) {
         return NextResponse.json({ error: '请提供邮箱与密码', code: 'password_required' }, { status: 403 })
       }
-      userId = session.user.id
       wait = true
     } else {
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
@@ -52,18 +52,16 @@ export async function POST(req: NextRequest) {
       if ((await failureLimitExceeded(limits)) != null) {
         return NextResponse.json({ error: '尝试次数过多，请稍后再试' }, { status: 429 })
       }
-      const user = await findUserByEmail(email)
+      user = await findUserByEmail(email)
       const passwordOk = verifyLoginPassword(user?.password, password)
       if (!user?.password || !user.status || !passwordOk) {
         await recordFailure(limits)
         return NextResponse.json({ error: '凭证无效' }, { status: 400 })
       }
-      userId = user.id
     }
-
-    const user = await getUserByIdGlobal(userId)
     if (!user) return NextResponse.json({ error: '用户不存在' }, { status: 404 })
 
+    const userId = user.id
     const mfa = await getUserMfaRow(userId)
     if (!mfa?.mfaEnabled) {
       return NextResponse.json({ error: '未开启 MFA' }, { status: 400 })
@@ -101,7 +99,9 @@ export async function POST(req: NextRequest) {
     } else {
       console.info('[mfa-recovery]', user.email, link)
     }
-    await insertMfaRecoveryToken(userId, tokenHash, wait)
+    if (!(await insertMfaRecoveryToken(user, tokenHash, wait))) {
+      return NextResponse.json({ error: '账号信息刚刚有变化，请重新申请' }, { status: 409 })
+    }
     await insertSecurityAudit(userId, 'recovery_requested', null)
 
     return NextResponse.json({ ok: true, ...(wait && { availableAt: from.toISOString() }) })

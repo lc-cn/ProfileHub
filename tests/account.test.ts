@@ -20,6 +20,7 @@ let session: TestSession = null
 let mails: { to: string; subject: string; text: string }[] = []
 let mailOn = true
 let mailFails = false
+let duringMail: (() => Promise<unknown>) | null = null
 let afterTasks: (() => Promise<unknown>)[] = []
 class MailSendError extends Error {}
 mock.module('../src/lib/run-after.ts', { namedExports: { runAfter: (task: () => Promise<unknown>) => { afterTasks.push(task) } } })
@@ -29,6 +30,7 @@ mock.module('../src/lib/mailer.ts', { namedExports: {
   mailConfigured: () => mailOn,
   sendMail: async (to: string, subject: string, lines: string[]) => {
     if (mailFails) throw new MailSendError()
+    await duringMail?.()
     mails.push({ to, subject, text: lines.join('\n') })
   },
 } })
@@ -101,6 +103,7 @@ beforeEach(async () => {
   afterTasks = []
   mailOn = true
   mailFails = false
+  duringMail = null
   Object.assign(process.env, { GITHUB_CLIENT_ID: 'gh-client', GITHUB_CLIENT_SECRET: 'gh-secret' })
   delete process.env.REGISTRATION_OPEN
   delete process.env.ALLOW_SELF_SERVICE_TENANT_CREATE
@@ -583,6 +586,24 @@ test('the signed-in owner sees and cancels a pending recovery, and unsent mail s
   assert.equal((await recoveryPending.DELETE(req('DELETE'))).status, 200)
   assert.equal(await pending(), null)
   assert.equal((await recoveryConfirm.POST(req('POST', { token: linkToken(mails[0]) }))).status, 400)
+})
+
+test('a recovery link is not registered when the account changes while the mail is being sent', async () => {
+  for (const id of ['alice', 'bob']) await security.upsertUserMfaRow(id, { mfaEnabled: true })
+  const attempt = async (id: string, body: object, change: () => Promise<unknown>) => {
+    mails = []
+    duringMail = change
+    as(id, { mfaPending: true })
+    assert.equal((await recoveryRequest.POST(req('POST', body))).status, 409)
+    duringMail = null
+    assert.equal((await recoveryConfirm.POST(req('POST', { token: linkToken(mails[0]) }))).status, 400)
+    assert.equal((await security.getUserMfaRow(id))?.mfaEnabled, true)
+  }
+  const byPassword = { email: 'alice@example.test', password: 'alice-password' }
+  await attempt('alice', byPassword, () => q(`UPDATE "User" SET "email" = 'moved@example.test' WHERE id = 'alice'`))
+  await q(`UPDATE "User" SET "email" = 'alice@example.test' WHERE id = 'alice'`)
+  await attempt('alice', byPassword, () => data.changeUserPassword('alice', 'brand-new-password'))
+  await attempt('bob', {}, () => data.changeUserPassword('bob', 'first-password'))
 })
 
 test('two-step recovery never removes the only way to sign in', async () => {
