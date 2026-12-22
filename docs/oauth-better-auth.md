@@ -190,7 +190,7 @@ export const auth = betterAuth({
 - 再次使用已轮换 Token 会吊销其后续刷新令牌。没有并发重试宽限窗口；客户端应串行刷新，收到 invalid_grant 后重新登录。
 - `/oauth/revoke` 要求客户端身份且只处理该客户端的 Refresh Token 及后续轮换令牌。JWT Access Token 不支持即时吊销；显式 `token_type_hint=access_token` 返回 unsupported_token_type，已签发 Access Token 仍可使用到过期。
 - `/oauth/introspect` 仅允许机密客户端检查自己的 Token；禁用用户的 Token 返回 inactive。
-- `/oauth/logout` 支持 client_id 或已验证的 id_token_hint（允许过期的有效签名 ID Token），校验登记回调后进入 Auth.js 确认页。清除会话后经本站签名票据回调再回到外站并返回 state；不传回调仍会登出。登出不吊销现有 OAuth Token，也不清除其他 RP 的本地会话。
+- `/oauth/logout` 支持 client_id 或已验证的 id_token_hint（允许过期的有效签名 ID Token），校验登记回调后进入 `/logout` 确认页（未登录时直接回跳）。清除会话后经本站签名票据回调再回到外站并返回 state；不传回调仍会登出。登出不吊销现有 OAuth Token，也不清除其他 RP 的本地会话。
 - 支持交互式 consent。prompt=none 返回 consent_required；select_account 和非 query response_mode 明确拒绝。
 - 敏感操作前可要求用户重新登录：授权请求带 `prompt=login`，或用 `max_age=<秒>` 限制登录时长。ID Token 的 `auth_time` 是用户完成登录（含两步验证）的 Unix 时间。**请求参数会经过用户的浏览器，可能被改动，下游必须自行校验**：ID Token 签名、`nonce`、`sub` 与当前用户一致，并且 `auth_time` 不早于发起请求的时间（或在 `max_age` 之内）；缺少 `auth_time` 时视为未通过。刷新令牌得到的 ID Token 不含 `auth_time`，不能用来证明重新登录。`auth_time` 只表示用户刚完成过登录，方式可能是密码、Passkey 或 GitHub，不代表重新输入过密码。
 

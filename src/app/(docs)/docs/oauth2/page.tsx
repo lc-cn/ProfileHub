@@ -416,7 +416,7 @@ export default async function OAuth2DocsPage() {
           <H3 id="resource-logout">6.4 RP 发起登出（<Code>GET {'{ISSUER}'}/oauth/logout</Code>）</H3>
           <ul className="list-disc space-y-2 pl-5">
             <li>
-              查询参数包括 client_id 或已签名的 id_token_hint、可选 post_logout_redirect_uri 和 state。经 Auth.js 确认登出后返回登记地址；不指定回调也会登出并返回登录页。登出不等同于吊销已签发令牌。
+              查询参数包括 client_id 或已签名的 id_token_hint、可选 post_logout_redirect_uri 和 state。用户在确认页确认后返回登记地址，未登录时直接返回；不指定回调也会登出并返回登录页。登出不等同于吊销已签发令牌。
             </li>
             <li>
               <Code>post_logout_redirect_uri</Code> 必须在控制台「登出后回调」白名单中<strong className="text-foreground">逐项匹配</strong>；生产环境请使用 HTTPS 并采用最小化白名单。
