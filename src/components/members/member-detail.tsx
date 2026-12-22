@@ -10,6 +10,7 @@ import { NativeSelect } from '@/components/common/native-select'
 import { SettingsCard } from '@/components/common/settings-card'
 import { DetailHeader } from '@/components/layout/detail-header'
 import { PageShell } from '@/components/layout/page-shell'
+import { MemberAccess } from '@/components/members/member-access'
 import { MemberRoles } from '@/components/members/member-roles'
 import { tenantRoleLabel, type MemberRecord } from '@/components/members/types'
 import { useManagementAccess } from '@/components/tenant/management-access'
@@ -82,6 +83,9 @@ export function MemberDetail({ member, self }: { member: MemberRecord; self: boo
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0 space-y-6">
           <MemberRoles member={member} canAssign={canEdit} />
+          {access.can(PermissionCodes.ROLE_READ) ? (
+            <MemberAccess key={JSON.stringify(member.roles)} memberId={member.id} active={member.status} />
+          ) : null}
 
           <SettingsCard
             {...account.card}

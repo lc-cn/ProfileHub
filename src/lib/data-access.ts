@@ -67,6 +67,8 @@ function mapPermission(row: Record<string, unknown>, feature?: unknown) {
     code: String(row.code),
     description: row.description == null ? null : String(row.description),
     featureId: String(row.featureId),
+    /** 应用的清单不再包含它：角色里仍保留，但不返回给应用 */
+    disabled: row.disabledAt != null,
     createdAt: String(row.createdAt),
     updatedAt: String(row.updatedAt),
     ...(feature !== undefined ? { feature } : {}),
@@ -750,7 +752,7 @@ async function attachRoleRelations(roles: ReturnType<typeof mapRole>[], tenantId
     args: [tenantId, ...ids],
   })
   const rp = await db.execute({
-    sql: `SELECT rp.*, p."id" as p_id, p."name" as p_name, p."code" as p_code, p."description" as p_description, p."featureId" as p_featureId, p."createdAt" as p_createdAt, p."updatedAt" as p_updatedAt
+    sql: `SELECT rp.*, p."id" as p_id, p."name" as p_name, p."code" as p_code, p."description" as p_description, p."featureId" as p_featureId, p."disabledAt" as p_disabledAt, p."createdAt" as p_createdAt, p."updatedAt" as p_updatedAt
           FROM "RolePermission" rp JOIN "Permission" p ON p."id" = rp."permissionId" WHERE rp."roleId" IN (${ph})`,
     args: ids,
   })
@@ -790,6 +792,7 @@ async function attachRoleRelations(roles: ReturnType<typeof mapRole>[], tenantId
         code: row.p_code,
         description: row.p_description,
         featureId: row.p_featureId,
+        disabledAt: row.p_disabledAt,
         createdAt: row.p_createdAt,
         updatedAt: row.p_updatedAt,
       }),
@@ -869,6 +872,15 @@ async function clearDefaultRole(tx: Transaction, tenantId: string, applicationId
   ]))
 }
 
+async function assertPermissionsEnabled(tx: Transaction, permissionIds: string[]) {
+  if (!permissionIds.length) return
+  const r = await tx.execute({
+    sql: `SELECT 1 FROM "Permission" WHERE "disabledAt" IS NOT NULL AND "id" IN (${permissionIds.map(() => '?').join(',')}) LIMIT 1`,
+    args: permissionIds,
+  })
+  if (r.rows[0]) throw new RolePolicyError('permission_disabled')
+}
+
 /** 不属于所选应用的权限会被忽略。 */
 export async function createRole(input: {
   tenantId: string
@@ -885,6 +897,7 @@ export async function createRole(input: {
     const { isConsole, ...application } = await roleApplication(tx, input.applicationId, input.tenantId, actor)
     const catalog = await applicationPermissions(tx, input.applicationId)
     const permissionIds = [...new Set(input.permissionIds ?? [])].filter((pid) => catalog.has(pid))
+    await assertPermissionsEnabled(tx, permissionIds)
     await assertMayGrantPermissions(tx, input.tenantId, actor, input.applicationId, permissionIds)
     if (input.isDefault) {
       if (isConsole) throw new RolePolicyError('forbidden_console_default_role')
@@ -936,6 +949,7 @@ export async function updateRole(
     const wanted = data.permissionIds ? new Set(data.permissionIds.filter((pid) => catalog.has(pid))) : held
     const added = [...wanted].filter((pid) => !held.has(pid))
     const removed = [...held].filter((pid) => !wanted.has(pid))
+    await assertPermissionsEnabled(tx, added)
     await assertMayGrantPermissions(tx, tenantId, actor, applicationId, added)
     if (removed.length && isConsoleApplication(current.applicationCode) && current.code === CONSOLE_ADMIN_ROLE_CODE) {
       throw new RolePolicyError('forbidden_builtin_role')

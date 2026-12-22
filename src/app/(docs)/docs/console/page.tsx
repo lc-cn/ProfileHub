@@ -50,6 +50,9 @@ export default function DocsConsolePage() {
           可以把一个角色设为<strong className="text-foreground">默认角色</strong>，没有单独分配角色的人登录后都按它计算。角色也可以分配给组织外的人，对方须已注册并验证邮箱。分配时可以一次填多个邮箱，也可以设有效期，到期自动收回。
         </p>
         <p>
+          同一标签的<strong className="text-foreground">角色对照表</strong>列出每个角色包含哪些权限。要查某个权限有谁能用，打开侧栏的<strong className="text-foreground">权限查询</strong>；要查某个人能做什么，打开该成员的详情。
+        </p>
+        <p>
           典型 RBAC 权限码与 API 映射见治理矩阵文档；常量定义在{' '}
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">src/lib/permission-codes.ts</code>。
         </p>
@@ -77,6 +80,10 @@ export default function DocsConsolePage() {
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">feature:</code> 和{' '}
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">perm:</code>。
           原来的 /features 和 /permissions 会跳转到应用列表。
+        </p>
+        <p>
+          应用也可以提供一份<strong className="text-foreground">权限清单</strong>，一次导入模块、权限和建议角色。导入前会列出差异；清单不再包含的权限先停用，不删除；在后台改过的内容不会被覆盖。格式见仓库的{' '}
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">docs/permission-manifest.md</code>。
         </p>
       </section>
 

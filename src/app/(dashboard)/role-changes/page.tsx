@@ -23,7 +23,7 @@ interface RoleChange {
   target: Person
   application: { id: string; name: string } | null
   role: { id: string; name: string }
-  detail: { added?: string[]; removed?: string[]; previousName?: string; isDefault?: boolean; expiresAt?: string | null; expired?: true }
+  detail: { added?: string[]; removed?: string[]; disabled?: string[]; restored?: string[]; previousName?: string; isDefault?: boolean; expiresAt?: string | null; expired?: true }
 }
 
 type RoleChanges = { items: RoleChange[]; total: number; page: number; pageSize: number }
@@ -54,6 +54,8 @@ export default function RoleChangesPage() {
       detail.previousName && t('roleChanges.renamedFrom', { name: detail.previousName }),
       detail.added?.length && t('roleChanges.added', { codes: detail.added.join(', ') }),
       detail.removed?.length && t('roleChanges.removed', { codes: detail.removed.join(', ') }),
+      detail.disabled?.length && t('roleChanges.disabled', { codes: detail.disabled.join(', ') }),
+      detail.restored?.length && t('roleChanges.restored', { codes: detail.restored.join(', ') }),
       detail.isDefault !== undefined && t(detail.isDefault ? 'roleChanges.setDefault' : 'roleChanges.unsetDefault'),
       detail.expiresAt !== undefined && (detail.expiresAt ? t('expiry.until', { time: formatExpiry(detail.expiresAt, locale) }) : t('expiry.never')),
       detail.expired && t('expiry.expired'),
