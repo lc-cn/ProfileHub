@@ -9,11 +9,11 @@ import { requireMfaPendingSession } from '@/lib/mfa-session-gate'
 import { spendMfaCode } from '@/lib/mfa-code'
 import { SESSION_MAX_AGE, clearSessionCookieOnResponse, setSessionTokenOnResponse } from '@/lib/session-cookie-set'
 import {
-  clearMfaAttempts,
   consumeWebAuthnChallenge,
   getUserMfaRow,
   getWebAuthnCredentialByCredentialId,
   mfaFailIncrementAndCheckRevoke,
+  onMfaPassed,
   reserveMfaAttempt,
   updateWebAuthnCredentialCounter,
 } from '@/lib/security-data-access'
@@ -108,7 +108,7 @@ export async function POST(req: NextRequest) {
       return onFail()
     }
 
-    await clearMfaAttempts(userId)
+    await onMfaPassed(userId)
     const claims = await buildSessionJwtClaims(userId)
     const res = NextResponse.json({ ok: true })
     await setSessionTokenOnResponse(res, claims, { secure, maxAgeSec: SESSION_MAX_AGE })

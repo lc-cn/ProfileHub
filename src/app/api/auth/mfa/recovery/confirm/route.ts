@@ -19,10 +19,14 @@ export async function POST(req: NextRequest) {
     }
 
     const hash = hashRecoveryToken(token)
-    const userId = await consumeMfaRecoveryToken(hash)
-    if (!userId) {
+    const recovery = await consumeMfaRecoveryToken(hash)
+    if (recovery === 'waiting') {
+      return NextResponse.json({ error: '链接还没到可用时间，请按邮件里的时间再打开' }, { status: 400 })
+    }
+    if (!recovery) {
       return NextResponse.json({ error: '链接无效或已使用' }, { status: 400 })
     }
+    const { userId } = recovery
 
     await nuclearMfaRecoveryForUser(userId)
     await insertSecurityAudit(userId, 'recovery_used', null)

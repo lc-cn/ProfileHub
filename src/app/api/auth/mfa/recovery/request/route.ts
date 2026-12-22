@@ -7,7 +7,7 @@ import { clientIpFromHeaders } from '@/lib/client-ip'
 import { failureLimitExceeded, mailLimits, passwordFailureLimits, recordFailure, reserveRequest } from '@/lib/failure-limit'
 import { MailSendError, mailConfigured, sendMail } from '@/lib/mailer'
 import { verifyLoginPassword } from '@/lib/password'
-import { getUserMfaRow, hashRecoveryToken, insertMfaRecoveryToken, newRecoveryPlainToken } from '@/lib/security-data-access'
+import { getUserMfaRow, hashRecoveryToken, insertMfaRecoveryToken, insertSecurityAudit, newRecoveryPlainToken } from '@/lib/security-data-access'
 
 /** 日志中的链接等同于凭据：生产环境须显式设为 1 才输出 */
 function recoveryLogEnabled(): boolean {
@@ -16,7 +16,8 @@ function recoveryLogEnabled(): boolean {
 }
 
 /**
- * 半登录态或邮箱密码：请求 MFA 核选项邮件（1 小时有效令牌）。
+ * 申请重置两步验证的邮件链接。有密码的账号必须提交邮箱和密码，链接 1 小时内有效；
+ * 没有密码的账号从待验证会话申请，链接要过等待期才能用，期间本人通过两步验证登录即取消。
  */
 export async function POST(req: NextRequest) {
   try {
@@ -31,10 +32,16 @@ export async function POST(req: NextRequest) {
     }
 
     const session = await auth()
-    let userId: string | null = null
+    let userId: string
+    let wait = false
 
-    if (session?.mfaPending && session.user?.id) {
+    const byPassword = typeof body.password === 'string' && body.password !== ''
+    if (!byPassword && session?.mfaPending && session.user?.id) {
+      if ((await getUserByIdGlobal(session.user.id))?.password?.trim()) {
+        return NextResponse.json({ error: '请提供邮箱与密码', code: 'password_required' }, { status: 403 })
+      }
       userId = session.user.id
+      wait = true
     } else {
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
       const password = typeof body.password === 'string' ? body.password : ''
@@ -72,14 +79,22 @@ export async function POST(req: NextRequest) {
 
     const plain = newRecoveryPlainToken()
     const tokenHash = hashRecoveryToken(plain)
-    const expiresAt = new Date(Date.now() + 3600_000).toISOString()
-    await insertMfaRecoveryToken(userId, tokenHash, expiresAt)
+    const { from, until } = await insertMfaRecoveryToken(userId, tokenHash, wait)
+    await insertSecurityAudit(userId, 'recovery_requested', null)
 
     const link = `${getAppBaseUrl()}/recover/mfa?token=${encodeURIComponent(plain)}`
     if (canMail) {
+      const utc = (date: Date) => `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`
       await sendMail(user.email, '重置两步验证 / Reset two-step verification', [
-        '打开下面的链接并确认，会关闭两步验证、移除 Passkey，并退出所有设备。1 小时内有效：',
-        'Open this link within 1 hour and confirm to turn off two-step verification, remove your passkeys, and sign out everywhere:',
+        '打开下面的链接并确认，会关闭两步验证、移除 Passkey，并退出所有设备。',
+        'Open this link and confirm to turn off two-step verification, remove your passkeys, and sign out everywhere.',
+        ...(wait
+          ? [
+              `为了保护账号，链接在 ${utc(from)} 之后才能使用，到 ${utc(until)} 为止。`,
+              `To protect your account, the link works only from ${utc(from)} until ${utc(until)}.`,
+              '在此之前用两步验证重新登录一次，就会取消这次申请。 Signing in again with two-step verification before then cancels this request.',
+            ]
+          : ['1 小时内有效。 The link works for 1 hour.']),
         link,
         '如果不是你本人操作，请不要打开链接，并尽快修改密码。 If this was not you, do not open the link, and change your password.',
       ])
@@ -87,7 +102,7 @@ export async function POST(req: NextRequest) {
       console.info('[mfa-recovery]', user.email, link)
     }
 
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, ...(wait && { availableAt: from.toISOString() }) })
   } catch (e) {
     console.error(e)
     if (e instanceof MailSendError) return NextResponse.json({ error: '邮件发送失败，请稍后再试' }, { status: 500 })

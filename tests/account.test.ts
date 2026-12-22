@@ -47,6 +47,7 @@ const passkey = await import('../src/app/api/webauthn/credentials/[id]/route.ts'
 const loginOptions = await import('../src/app/api/auth/passkey/login-options/route.ts')
 const loginVerify = await import('../src/app/api/auth/passkey/login-verify/route.ts')
 const recoveryRequest = await import('../src/app/api/auth/mfa/recovery/request/route.ts')
+const recoveryConfirm = await import('../src/app/api/auth/mfa/recovery/confirm/route.ts')
 const resetStart = await import('../src/app/api/auth/password-reset/start/route.ts')
 const resetComplete = await import('../src/app/api/auth/password-reset/complete/route.ts')
 const totpPrepare = await import('../src/app/api/security/mfa/totp/prepare/route.ts')
@@ -193,7 +194,7 @@ test('two-step recovery sends a link, or says it cannot', async () => {
   as('bob', { mfaPending: true })
   assert.equal((await recoveryRequest.POST(req('POST'))).status, 200)
   assert.equal(mails[0].to, 'bob@example.test')
-  assert.equal(await security.consumeMfaRecoveryToken(security.hashRecoveryToken(linkToken(mails[0]))), 'bob')
+  assert.ok(linkToken(mails[0]))
   mailOn = false
   process.env.MFA_RECOVERY_LOG_ONLY = '0'
   assert.equal((await recoveryRequest.POST(req('POST'))).status, 503)
@@ -210,8 +211,7 @@ test('a mail that could not be sent is reported, without revealing who has an ac
   failures.push(await emailRequest.POST(req('POST')))
   failures.push(await profile.PATCH(req('PATCH', { name: 'Alice', email: 'next@example.test', password: 'alice-password' })))
   await security.upsertUserMfaRow('alice', { mfaEnabled: true })
-  as('alice', { mfaPending: true })
-  failures.push(await recoveryRequest.POST(req('POST')))
+  failures.push(await recoveryRequest.POST(req('POST', { email: 'alice@example.test', password: 'alice-password' })))
   for (const res of failures) assert.deepEqual([res.status, (await res.json()).error], [500, '邮件发送失败，请稍后再试'])
   assert.equal((await data.getUserByIdGlobal('alice'))?.email, 'alice@example.test')
 })
@@ -508,6 +508,51 @@ test('passkey sign-in options look the same for unknown emails and lead nowhere'
   assert.equal((await ask('nobody@example.test')).options.allowCredentials[0].id, unknown.options.allowCredentials[0].id)
   const res = await loginVerify.POST(req('POST', { challengeId: unknown.challengeId, credential: { id: 'cred-login' } }))
   assert.equal(res.status, 400)
+})
+
+test('an account with a password must give it before two-step recovery', async () => {
+  await security.upsertUserMfaRow('alice', { mfaEnabled: true })
+  as('alice', { mfaPending: true })
+  const refused = await recoveryRequest.POST(req('POST'))
+  assert.deepEqual([refused.status, (await refused.json()).code, mails.length], [403, 'password_required', 0])
+  assert.equal((await recoveryRequest.POST(req('POST', { email: 'alice@example.test', password: 'wrong' }))).status, 400)
+  assert.equal((await recoveryRequest.POST(req('POST', { email: 'alice@example.test', password: 'alice-password' }))).status, 200)
+  const confirm = () => recoveryConfirm.POST(req('POST', { token: linkToken(mails[0]) }))
+  assert.deepEqual([(await confirm()).status, (await confirm()).status], [200, 400])
+  assert.equal(await security.getUserMfaRow('alice'), null)
+})
+
+test('two-step recovery without a password waits, and passing two-step verification cancels it', async () => {
+  await security.upsertUserMfaRow('bob', { mfaEnabled: true })
+  as('bob', { mfaPending: true })
+  const request = async () => {
+    mails = []
+    const res = await recoveryRequest.POST(req('POST'))
+    assert.equal(res.status, 200)
+    return { token: linkToken(mails[0]), availableAt: (await res.json()).availableAt as string }
+  }
+  const confirm = async (token: string) => (await recoveryConfirm.POST(req('POST', { token }))).status
+  const age = (hours: number) => q(`UPDATE "MfaRecoveryToken" SET "createdAt" = ?, "expiresAt" = ?`,
+    [new Date(Date.now() - hours * 3600_000).toISOString(), new Date(Date.now() + (120 - hours) * 3600_000).toISOString()])
+
+  const first = await request()
+  assert.equal(await confirm(first.token), 400)
+  await age(71)
+  assert.equal(await confirm(first.token), 400)
+  const second = await request()
+  assert.ok(Date.parse(second.availableAt) - Date.now() < 3700_000, '重复申请不重新计时')
+  assert.equal(await confirm(first.token), 400, '旧链接作废')
+  await age(73)
+  await security.onMfaPassed('bob')
+  assert.equal(await confirm(second.token), 400, '本人通过两步验证后取消')
+  assert.equal((await security.getUserMfaRow('bob'))?.mfaEnabled, true)
+
+  const third = await request()
+  await age(121)
+  assert.equal(await confirm(third.token), 400, '过期')
+  await age(73)
+  assert.equal(await confirm(third.token), 200)
+  assert.equal(await security.getUserMfaRow('bob'), null)
 })
 
 test('two-step recovery never removes the only way to sign in', async () => {

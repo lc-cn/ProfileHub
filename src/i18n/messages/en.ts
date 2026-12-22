@@ -1046,6 +1046,7 @@ export const en: Messages = {
     verifyFail: 'Verification failed',
     signOut: 'Sign out and try again',
     requestRecovery: "Send account recovery link",
+    recoveryWaiting: "We sent a recovery link to your email. It works after 72 hours. Signing in with two-step verification before then cancels it.",
     recoveryRequested: "If the account is eligible, a recovery link will be sent. Check your inbox.",
   },
   recover: {
