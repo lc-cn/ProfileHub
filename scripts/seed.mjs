@@ -208,7 +208,7 @@ async function main() {
 
   const adminUser = await upsertUser('admin@example.com', {
     name: '系统管理员',
-    password: 'admin123',
+    password: bcrypt.hashSync('admin123', 10),
   })
   await upsertUserTenantOwner(String(adminUser.id), DEFAULT_TENANT_ID)
   await upsertUserRole(String(adminUser.id), String(adminRole.id))

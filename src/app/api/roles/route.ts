@@ -3,6 +3,7 @@ import { auth } from '@/auth'
 import { createRole, isUniqueConstraintError, listRoles } from '@/lib/data-access'
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
+import { roleBody, parseJsonBody } from '@/lib/request-schemas'
 import { requireTenantId } from '@/lib/tenant-server'
 
 export async function GET(request: NextRequest) {
@@ -29,7 +30,9 @@ export async function POST(request: NextRequest) {
     if (tenantRes instanceof Response) return tenantRes
     const rbac = await guardTenantRbac(session, tenantRes, PermissionCodes.ROLE_CREATE, request)
     if (rbac) return rbac
-    const body = await request.json()
+    const parsed = await parseJsonBody(request, roleBody)
+    if (parsed.response) return parsed.response
+    const body = parsed.data
     const { name, description, permissionIds } = body
     const role = await createRole({
       tenantId: tenantRes,

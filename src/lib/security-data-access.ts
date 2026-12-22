@@ -25,6 +25,23 @@ export async function getUserCredentialVersion(userId: string): Promise<number> 
   return typeof v === 'bigint' ? Number(v) : Number(v ?? 0)
 }
 
+/** 会话有效性判断所需的账号状态；账号不存在时返回 null。 */
+export async function getSessionAccountState(
+  userId: string
+): Promise<{ active: boolean; isPlatformAdmin: boolean; credentialVersion: number } | null> {
+  const r = await getDb().execute({
+    sql: `SELECT "status","isPlatformAdmin","credentialVersion" FROM "User" WHERE "id" = ?`,
+    args: [userId],
+  })
+  const row = r.rows[0]
+  if (!row) return null
+  return {
+    active: boolFromSql(row.status),
+    isPlatformAdmin: boolFromSql(row.isPlatformAdmin),
+    credentialVersion: Number(row.credentialVersion ?? 0),
+  }
+}
+
 export async function incrementUserCredentialVersion(userId: string): Promise<void> {
   const db = getDb()
   await db.execute({
@@ -246,7 +263,8 @@ export async function consumeWebAuthnChallenge(
     await db.execute({ sql: `DELETE FROM "WebAuthnChallenge" WHERE "id" = ?`, args: [id] })
     return null
   }
-  await db.execute({ sql: `DELETE FROM "WebAuthnChallenge" WHERE "id" = ?`, args: [id] })
+  const taken = await db.execute({ sql: `DELETE FROM "WebAuthnChallenge" WHERE "id" = ?`, args: [id] })
+  if (!taken.rowsAffected) return null
   return {
     challenge: String(row.challenge),
     userId: row.userId == null ? null : String(row.userId),
@@ -277,28 +295,45 @@ export async function replaceUserBackupCodes(userId: string, codeHashes: string[
 }
 
 export async function tryConsumeBackupCode(userId: string, codeHash: string): Promise<boolean> {
-  const db = getDb()
-  const r = await db.execute({
-    sql: `SELECT "id" FROM "UserBackupCode" WHERE "userId" = ? AND "codeHash" = ? AND "usedAt" IS NULL LIMIT 1`,
+  const r = await getDb().execute({
+    sql: `UPDATE "UserBackupCode" SET "usedAt" = datetime('now') WHERE "userId" = ? AND "codeHash" = ? AND "usedAt" IS NULL`,
     args: [userId, codeHash],
   })
-  const row = r.rows[0] as unknown as { id?: string } | undefined
-  if (!row?.id) return false
-  await db.execute({
-    sql: `UPDATE "UserBackupCode" SET "usedAt" = datetime('now') WHERE "id" = ?`,
-    args: [String(row.id)],
+  return r.rowsAffected > 0
+}
+
+/**
+ * 占用一次多因素验证机会。先计数再验证，并发请求也无法超出上限；
+ * 按用户计数，不依赖可伪造的 IP 或可保留的 Cookie。返回 false 表示已锁定到当前窗口结束。
+ */
+export async function reserveMfaAttempt(userId: string, nowSec: number): Promise<boolean> {
+  const r = await getDb().execute({
+    sql: `INSERT INTO "RateLimitBucket" ("bucketKey","windowStart","count") VALUES (?,?,1)
+          ON CONFLICT("bucketKey","windowStart") DO UPDATE SET "count" = "count" + 1 RETURNING "count"`,
+    args: [`mfa:user:${userId}`, rateLimitBucketStart(nowSec, MFA_RATE_WINDOW_SEC)],
   })
-  return true
+  return Number(r.rows[0]?.count ?? 0) <= MFA_RATE_MAX_FAIL
+}
+
+export async function clearMfaAttempts(userId: string): Promise<void> {
+  await getDb().execute({ sql: `DELETE FROM "RateLimitBucket" WHERE "bucketKey" = ?`, args: [`mfa:user:${userId}`] })
+}
+
+/** 登记已使用的 TOTP 时间步；同一验证码第二次使用时返回 false。 */
+export async function claimTotpStep(userId: string, step: number): Promise<boolean> {
+  const r = await getDb().execute({
+    sql: `INSERT OR IGNORE INTO "RateLimitBucket" ("bucketKey","windowStart","count") VALUES (?,?,1)`,
+    args: [`totp:${userId}`, step * 30],
+  })
+  return r.rowsAffected === 1
 }
 
 export async function mfaFailIncrementAndCheckRevoke(params: {
-  userId: string
   clientIp: string
   nowSec: number
-}): Promise<{ revoke: boolean; userCount: number; ipCount: number }> {
+}): Promise<{ revoke: boolean }> {
   const db = getDb()
   const w = rateLimitBucketStart(params.nowSec, MFA_RATE_WINDOW_SEC)
-  const userKey = `mfa:user:${params.userId}`
   const ipKey = mfaRateLimitIpKey(params.clientIp)
 
   async function bump(key: string): Promise<number> {
@@ -316,10 +351,7 @@ export async function mfaFailIncrementAndCheckRevoke(params: {
     return typeof c === 'bigint' ? Number(c) : Number(c ?? 0)
   }
 
-  const userCount = await bump(userKey)
-  const ipCount = await bump(ipKey)
-  const revoke = userCount >= MFA_RATE_MAX_FAIL || ipCount >= MFA_RATE_MAX_FAIL
-  return { revoke, userCount, ipCount }
+  return { revoke: (await bump(ipKey)) >= MFA_RATE_MAX_FAIL }
 }
 
 export function newRecoveryPlainToken(): string {
@@ -353,11 +385,11 @@ export async function consumeMfaRecoveryToken(tokenHash: string): Promise<string
   if (!Number.isFinite(exp) || exp < Date.now()) return null
   const userId = String(row.userId)
   const id = String(row.id)
-  await db.execute({
-    sql: `UPDATE "MfaRecoveryToken" SET "usedAt" = datetime('now') WHERE "id" = ?`,
+  const used = await db.execute({
+    sql: `UPDATE "MfaRecoveryToken" SET "usedAt" = datetime('now') WHERE "id" = ? AND "usedAt" IS NULL`,
     args: [id],
   })
-  return userId
+  return used.rowsAffected ? userId : null
 }
 
 export async function insertSecurityAudit(userId: string | null, kind: string, meta: string | null): Promise<void> {

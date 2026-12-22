@@ -32,9 +32,17 @@ export function buildTotpAuthUri(params: { secret: string; issuer: string; accou
 export function verifyTotp(secret: string, token: string): boolean {
   const clean = token.replace(/\s+/g, '')
   if (!/^\d{6}$/.test(clean)) return false
+  return matchTotpStep(secret, clean) != null
+}
+
+/** 返回验证码对应的时间步（用于防重放），不匹配时返回 null。 */
+export function matchTotpStep(secret: string, token: string): number | null {
+  const clean = token.replace(/\s+/g, '')
+  if (!/^\d{6}$/.test(clean)) return null
   try {
-    return authenticator.verify({ token: clean, secret })
+    const delta = authenticator.checkDelta(clean, secret)
+    return delta == null ? null : Math.floor(Date.now() / 30_000) + delta
   } catch {
-    return false
+    return null
   }
 }

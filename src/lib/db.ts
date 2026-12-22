@@ -18,7 +18,8 @@ export function getDb(): Client {
     url: requireLibsqlUrl(),
     authToken: process.env.DATABASE_AUTH_TOKEN,
   })
-  if (process.env.NODE_ENV !== 'production') globalForDb.libsql = client
+  // 生产环境同样复用：每次新建客户端会丢失连接复用并持续占用资源
+  globalForDb.libsql = client
   return client
 }
 

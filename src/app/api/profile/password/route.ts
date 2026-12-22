@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { changeUserPassword } from '@/lib/data-access'
+import { sessionCookieSecure } from '@/lib/auth-cookie'
+import { buildSessionJwtClaims } from '@/lib/auth-token-build'
+import { SESSION_MAX_AGE, setSessionTokenOnResponse } from '@/lib/session-cookie-set'
 import { requireBusinessSession } from '@/lib/console-auth'
 
 export async function PUT(request: NextRequest) {
@@ -23,7 +26,16 @@ export async function PUT(request: NextRequest) {
     if (r.error === 'not_found') return NextResponse.json({ error: '用户不存在' }, { status: 404 })
     if (r.error === 'invalid_current') return NextResponse.json({ error: '当前密码不正确' }, { status: 400 })
 
-    return NextResponse.json({ ok: true })
+    // 其他设备的会话已随改密失效；为当前会话换发新凭据，避免本人被登出
+    const { currentTenantId, tenantRole, tenantPermissionCodes } = gate.session
+    const claims = await buildSessionJwtClaims(userId)
+    const res = NextResponse.json({ ok: true })
+    await setSessionTokenOnResponse(
+      res,
+      { ...claims, currentTenantId, tenantRole, tenantPermissionCodes },
+      { secure: sessionCookieSecure(request), maxAgeSec: SESSION_MAX_AGE }
+    )
+    return res
   } catch (e) {
     console.error(e)
     return NextResponse.json({ error: '修改密码失败' }, { status: 500 })

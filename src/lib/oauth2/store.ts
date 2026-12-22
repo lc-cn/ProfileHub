@@ -1,12 +1,17 @@
 import { createHash, randomBytes } from 'node:crypto'
 import bcrypt from 'bcryptjs'
-import { getDb, newId, nowIso } from '@/lib/db'
+import { boolFromSql, getDb, newId, nowIso } from '@/lib/db'
 import { verifyPkceS256 } from '@/lib/oauth2/pkce'
 
 export type OAuth2ClientRow = {
   id: string
   applicationId: string
   applicationTenantId: string
+  /** Application.status；停用后不再授权或签发令牌 */
+  applicationActive: boolean
+  accessPolicy: 'anyone' | 'tenant_members'
+  previousClientSecretHash: string | null
+  previousClientSecretExpiresAt: string | null
   clientId: string
   clientSecretHash: string | null
   name: string
@@ -50,6 +55,11 @@ export function mapOAuth2ClientRow(row: Record<string, unknown>): OAuth2ClientRo
       row.applicationTenantId != null && String(row.applicationTenantId).trim() !== ''
         ? String(row.applicationTenantId).trim()
         : '',
+    applicationActive: row.applicationStatus === undefined || boolFromSql(row.applicationStatus),
+    accessPolicy: row.accessPolicy === 'tenant_members' ? 'tenant_members' : 'anyone',
+    previousClientSecretHash: row.previousClientSecretHash == null ? null : String(row.previousClientSecretHash),
+    previousClientSecretExpiresAt:
+      row.previousClientSecretExpiresAt == null ? null : String(row.previousClientSecretExpiresAt),
     clientId: String(row.clientId),
     clientSecretHash: row.clientSecretHash == null ? null : String(row.clientSecretHash),
     name: nameFromJoin || '(应用)',
@@ -116,7 +126,8 @@ export function redirectUriAllowed(redirectUri: string, uris: string[]): boolean
 export async function getOAuth2ClientByClientId(clientId: string): Promise<OAuth2ClientRow | null> {
   const db = getDb()
   const r = await db.execute({
-    sql: `SELECT o.*, a."name" AS "applicationName", a."tenantId" AS "applicationTenantId"
+    sql: `SELECT o.*, a."name" AS "applicationName", a."tenantId" AS "applicationTenantId",
+            a."status" AS "applicationStatus"
           FROM "OAuth2Client" o
           INNER JOIN "Application" a ON a."id" = o."applicationId"
           WHERE o."clientId" = ?`,
@@ -127,10 +138,15 @@ export async function getOAuth2ClientByClientId(clientId: string): Promise<OAuth
   return mapOAuth2ClientRow(row)
 }
 
-export function verifyClientSecret(row: OAuth2ClientRow, plainSecret: string | null): boolean {
-  if (!row.clientSecretHash) return false
-  if (!plainSecret) return false
-  return bcrypt.compareSync(plainSecret, row.clientSecretHash)
+/** 校验当前密钥；更换密钥后的过渡期内也接受上一把密钥。 */
+export async function verifyClientSecret(row: OAuth2ClientRow, plainSecret: string | null): Promise<boolean> {
+  if (!row.clientSecretHash || !plainSecret) return false
+  if (await bcrypt.compare(plainSecret, row.clientSecretHash)) return true
+  const previousUsable =
+    row.previousClientSecretHash != null &&
+    row.previousClientSecretExpiresAt != null &&
+    row.previousClientSecretExpiresAt > nowIso()
+  return previousUsable && bcrypt.compare(plainSecret, row.previousClientSecretHash!)
 }
 
 export function isPublicClient(row: OAuth2ClientRow): boolean {
@@ -141,6 +157,15 @@ export function scopesAllowed(requested: string, allowed: string): boolean {
   const req = requested.split(/\s+/).filter(Boolean)
   const allow = new Set(allowed.split(/\s+/).filter(Boolean))
   return req.every((s) => allow.has(s))
+}
+
+/** 顺带清理过期行（走 expiresAt 索引），无需单独的定时任务；清理失败不影响签发。 */
+async function pruneExpired(table: 'OAuth2AuthorizationCode' | 'OAuth2RefreshToken') {
+  try {
+    await getDb().execute({ sql: `DELETE FROM "${table}" WHERE "expiresAt" < ?`, args: [nowIso()] })
+  } catch (e) {
+    console.error(`[oauth] 清理 ${table} 失败`, e)
+  }
 }
 
 export async function insertAuthorizationCode(params: {
@@ -172,6 +197,7 @@ export async function insertAuthorizationCode(params: {
       params.nonce,
     ],
   })
+  await pruneExpired('OAuth2AuthorizationCode')
 }
 
 export type ConsumedCode = {
@@ -240,6 +266,7 @@ export async function insertRefreshTokenRow(params: {
           VALUES (?,?,?,?,?,?)`,
     args: [id, tokenHash, params.clientId, params.userId, params.scope, params.expiresAtIso],
   })
+  await pruneExpired('OAuth2RefreshToken')
 }
 
 export type ActiveRefreshRow = {

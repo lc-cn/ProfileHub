@@ -5,6 +5,7 @@ import { canAddMember } from '@/lib/governance-policy'
 import { governanceForbiddenResponse, requireActorTenantRole } from '@/lib/governance-server'
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
+import { createUserBody, parseJsonBody } from '@/lib/request-schemas'
 import { requireTenantId } from '@/lib/tenant-server'
 
 export async function GET(request: NextRequest) {
@@ -36,7 +37,9 @@ export async function POST(request: NextRequest) {
     const rbac = await guardTenantRbac(session, tenantRes, PermissionCodes.USER_CREATE, request)
     if (rbac) return rbac
 
-    const body = await request.json()
+    const parsed = await parseJsonBody(request, createUserBody)
+    if (parsed.response) return parsed.response
+    const body = parsed.data
     const { name, email, password, avatar, status, roleIds } = body
     const user = await createUser({
       tenantId: tenantRes,

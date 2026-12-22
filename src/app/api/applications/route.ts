@@ -3,6 +3,7 @@ import { auth } from '@/auth'
 import { createApplication, isUniqueConstraintError, listApplications } from '@/lib/data-access'
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
+import { applicationBody, parseJsonBody } from '@/lib/request-schemas'
 import { requireTenantId } from '@/lib/tenant-server'
 
 export async function GET(request: NextRequest) {
@@ -28,7 +29,9 @@ export async function POST(request: NextRequest) {
     if (tenantRes instanceof Response) return tenantRes
     const rbac = await guardTenantRbac(session, tenantRes, PermissionCodes.APPLICATION_CREATE, request)
     if (rbac) return rbac
-    const body = await request.json()
+    const parsed = await parseJsonBody(request, applicationBody)
+    if (parsed.response) return parsed.response
+    const body = parsed.data
     const { name, code, description, status } = body
     const app = await createApplication({
       tenantId: tenantRes,

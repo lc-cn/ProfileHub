@@ -66,7 +66,7 @@ const withAuth = auth((req) => {
   if (pathname.startsWith('/api/auth')) {
     return NextResponse.next()
   }
-  if (pathname.startsWith('/.well-known')) {
+  if (pathname.startsWith('/.well-known') || pathname === '/api/health') {
     return NextResponse.next()
   }
   if (pathname.startsWith('/docs')) {

@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS "Tenant" (
     "slug" TEXT NOT NULL,
     "archivedAt" DATETIME,
     "suspendedAt" DATETIME,
+    "platformLockedAt" DATETIME,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -157,6 +158,9 @@ CREATE TABLE IF NOT EXISTS "OAuth2Client" (
     "accessTokenTtlSeconds" INTEGER NOT NULL DEFAULT 3600,
     "refreshTokenTtlDays" INTEGER NOT NULL DEFAULT 30,
     "authorizationCodeTtlMinutes" INTEGER NOT NULL DEFAULT 10,
+    "accessPolicy" TEXT NOT NULL DEFAULT 'anyone',
+    "previousClientSecretHash" TEXT,
+    "previousClientSecretExpiresAt" TEXT,
     "createdAt" TEXT NOT NULL DEFAULT (datetime('now')),
     "updatedAt" TEXT NOT NULL DEFAULT (datetime('now')),
     CONSTRAINT "OAuth2Client_applicationId_fkey" FOREIGN KEY ("applicationId") REFERENCES "Application" ("id") ON DELETE CASCADE ON UPDATE CASCADE

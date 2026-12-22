@@ -3,6 +3,7 @@ import { auth } from '@/auth'
 import { deleteFeature, getFeatureById, isUniqueConstraintError, updateFeature } from '@/lib/data-access'
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
+import { featureBody, parseJsonBody } from '@/lib/request-schemas'
 import { requireTenantId } from '@/lib/tenant-server'
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -29,7 +30,9 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     const rbac = await guardTenantRbac(session, tenantRes, PermissionCodes.FEATURE_UPDATE, request)
     if (rbac) return rbac
     const { id } = await params
-    const body = await request.json()
+    const parsed = await parseJsonBody(request, featureBody)
+    if (parsed.response) return parsed.response
+    const body = parsed.data
     const { name, code, description, applicationId } = body
     const feature = await updateFeature(id, tenantRes, { name, code, description, applicationId })
     if (!feature) return NextResponse.json({ error: '功能或应用无效' }, { status: 400 })

@@ -23,7 +23,7 @@ const store = await import('../src/lib/oauth2/store.ts')
 const jwt = await import('../src/lib/oauth2/jwt-as.ts')
 const { validateAuthorizeSearchParams } = await import('../src/lib/oauth2/validate-authorize.ts')
 const issuer = 'https://idp.example.test'
-const redirectUri = 'https://rp.example.test/api/auth/callback/rbac'
+const redirectUri = 'https://rp.example.test/api/auth/callback/profilehub'
 const verifier = 'a'.repeat(43)
 const challenge = createHash('sha256').update(verifier).digest('base64url')
 const scope = 'openid profile email offline_access'
@@ -287,10 +287,10 @@ test('l2cl Better Auth: discovery, PKCE callback, session, refresh and RP logout
   const { betterAuth } = await import(pathToFileURL(requireL2cl.resolve('better-auth')).href)
   const { genericOAuth } = await import(pathToFileURL(requireL2cl.resolve('better-auth/plugins')).href)
   const { memoryAdapter } = await import(pathToFileURL(requireL2cl.resolve('better-auth/adapters/memory')).href)
-  const { getRbacOAuthConfig } = await import(pathToFileURL(join(l2cl, 'lib/rbac-oauth.ts')).href)
+  const { getProfileHubOAuthConfig } = await import(pathToFileURL(join(l2cl, 'lib/profilehub-oauth.ts')).href)
   const rp = 'https://rp.example.test'
-  const config = getRbacOAuthConfig({ RBAC_ISSUER_URL: issuer, RBAC_CLIENT_ID: 'client',
-    RBAC_CLIENT_SECRET: 'secret', BETTER_AUTH_URL: rp })
+  const config = getProfileHubOAuthConfig({ PROFILEHUB_ISSUER_URL: issuer, PROFILEHUB_CLIENT_ID: 'client',
+    PROFILEHUB_CLIENT_SECRET: 'secret', BETTER_AUTH_URL: rp })
   const database: Record<string, Record<string, unknown>[]> = { user: [], session: [], account: [], verification: [] }
   const calls: string[] = []
   const transport = mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
@@ -327,7 +327,7 @@ test('l2cl Better Auth: discovery, PKCE callback, session, refresh and RP logout
       remember(response)
       return response
     }
-    const start = await call('/sign-in/social', { provider: 'rbac', callbackURL: `${rp}/dashboard` })
+    const start = await call('/sign-in/social', { provider: 'profilehub', callbackURL: `${rp}/dashboard` })
     assert.equal(start.status, 200)
     const authorization = new URL((await start.json()).url)
     assert.equal(authorization.origin, issuer)
@@ -344,7 +344,7 @@ test('l2cl Better Auth: discovery, PKCE callback, session, refresh and RP logout
     assert.equal(signedIn.user.email, 'u@example.test')
     assert.equal(signedIn.user.emailVerified, true)
     assert.ok(calls.includes('/.well-known/jwks.json'))
-    assert.equal(database.account[0].providerId, 'rbac')
+    assert.equal(database.account[0].providerId, 'profilehub')
     const oldRefresh = database.account[0].refreshToken
     const refreshed = await call('/refresh-token', { accountId: database.account[0].id })
     assert.equal(refreshed.status, 200, refreshed.status !== 200 ? await refreshed.text() : undefined)

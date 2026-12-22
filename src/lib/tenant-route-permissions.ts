@@ -43,7 +43,7 @@ export const TENANT_ROUTE_PERMISSION_AUDIT = [
   { method: 'DELETE', route: '/api/applications/[id]/oauth', permission: P.OAUTH_CLIENT_WRITE, governance: '—' },
 
   { method: 'GET', route: '/api/system-config', permission: P.SYSTEM_CONFIG_READ, governance: '—' },
-  { method: 'PUT', route: '/api/system-config', permission: P.SYSTEM_CONFIG_UPDATE, governance: '—' },
+  { method: 'PUT', route: '/api/system-config', permission: P.SYSTEM_CONFIG_UPDATE, governance: '平台管理员' },
 
   { method: 'GET', route: '/api/tenants/[tenantId]/invitations', permission: P.USER_READ, governance: '—' },
   { method: 'POST', route: '/api/tenants/[tenantId]/invitations', permission: P.USER_CREATE, governance: 'owner|admin' },
