@@ -54,7 +54,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     const { id } = await params
     const parsed = await parseJsonBody(request, updateUserBody)
     if (parsed.response) return parsed.response
-    const { name, email, password, avatar, status, roleIds, tenantRole: tenantRoleBody } = parsed.data
+    const { name, email, password, avatar, status, roleIds, previousRoleIds, tenantRole: tenantRoleBody } = parsed.data
     let nextTenantRole: 'admin' | 'member' | undefined
 
     const targetMembershipRole = await getUserTenantRole(id, tenantRes)
@@ -80,6 +80,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       avatar,
       status,
       roleIds,
+      previousRoleIds,
       tenantRole: nextTenantRole,
     }, actor.userId)
     if (!result.ok) {

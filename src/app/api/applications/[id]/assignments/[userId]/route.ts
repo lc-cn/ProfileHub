@@ -25,7 +25,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     if (!(await getApplicationById(id, tenantRes))) return NextResponse.json({ error: '应用不存在' }, { status: 404 })
     const parsed = await parseJsonBody(request, setAssignmentBody)
     if (parsed.response) return parsed.response
-    const result = await setAssignment(id, tenantRes, userId, parsed.data.roleIds, actor)
+    const result = await setAssignment(id, tenantRes, userId, parsed.data, actor)
     if (result === 'invalid_role') return NextResponse.json({ error: '所选角色不属于该应用' }, { status: 400 })
     if (result !== 'ok') return NextResponse.json({ error: '该账号在此应用没有角色' }, { status: 404 })
     return NextResponse.json({ ok: true })

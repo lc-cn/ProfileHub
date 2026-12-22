@@ -31,9 +31,10 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
         tenantRole: member.tenantRole ?? 'member',
         createdAt: member.createdAt,
         identityEditable: member.identityEditable,
-        roles: (member.roles as { role: MemberRecord['roles'][number] }[]).map(({ role }) => ({
+        roles: (member.roles as { expiresAt: string | null; role: MemberRecord['roles'][number] }[]).map(({ role, expiresAt }) => ({
           id: role.id,
           name: role.name,
+          expiresAt,
           application: role.application && { id: role.application.id, name: role.application.name },
         })),
       }}

@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { FormDialog } from '@/components/common/form-dialog'
+import { HeldRoles } from '@/components/common/role-expiry'
 import { SearchInput } from '@/components/common/search-input'
 import { useManagementAccess } from '@/components/tenant/management-access'
 import type { MemberRecord } from '@/components/members/types'
@@ -51,7 +52,7 @@ export function MemberRoles({ member, canAssign }: { member: MemberRecord; canAs
             {byApplication(member.roles).map(({ application, items }) => (
               <li key={application?.id ?? ''} className="space-y-0.5 py-3 first:pt-0 last:pb-0">
                 <p className="break-words text-[0.8125rem] text-muted-foreground">{application?.name ?? t('roles.unassigned')}</p>
-                <p className="break-words text-sm font-medium">{items.map((role) => role.name).join(t('assignments.separator'))}</p>
+                <p className="break-words text-sm font-medium"><HeldRoles roles={items} /></p>
               </li>
             ))}
           </ul>
@@ -88,7 +89,7 @@ function AssignDialog({ member, onClose }: { member: MemberRecord; onClose: () =
     setSaving(true)
     setError('')
     try {
-      await requestJson(`/api/users/${member.id}`, { method: 'PUT', body: { name: member.name, email: member.email, roleIds } })
+      await requestJson(`/api/users/${member.id}`, { method: 'PUT', body: { name: member.name, email: member.email, roleIds, previousRoleIds: member.roles.map((role) => role.id) } })
       toast({ title: t('console.rolesSaved') })
       router.refresh()
       onClose()

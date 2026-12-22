@@ -11,6 +11,7 @@ import {
   assertMayChangeDefaultRole,
   assertMayGrantPermissions,
   assertOwner,
+  expiredGrantSweep,
   grantBuiltinAdmin,
   isConsoleApplication,
   permissionRemovalEntry,
@@ -22,6 +23,7 @@ import {
   type RoleChangeDetail,
 } from '@/lib/role-policy'
 import { maskEmail } from '@/lib/mask-email'
+import { activeGrant } from '@/lib/role-expiry'
 import type { Transaction } from '@libsql/client'
 
 export { isUniqueConstraintError }
@@ -201,7 +203,7 @@ export async function userHasPermission(
           INNER JOIN "RolePermission" rp ON rp."roleId" = r."id"
           INNER JOIN "Permission" p ON p."id" = rp."permissionId" AND p."code" = ?
           ${CONSOLE_PERMISSION_SCOPE}
-          WHERE ur."userId" = ?
+          WHERE ur."userId" = ? AND ${activeGrant('ur')}
           LIMIT 1`,
     args: [tenantId, permissionCode, ...consoleScopeArgs(tenantId), userId],
   })
@@ -225,7 +227,7 @@ export async function listTenantPermissionCodesForUser(
           INNER JOIN "RolePermission" rp ON rp."roleId" = r."id"
           INNER JOIN "Permission" p ON p."id" = rp."permissionId"
           ${CONSOLE_PERMISSION_SCOPE}
-          WHERE ur."userId" = ?
+          WHERE ur."userId" = ? AND ${activeGrant('ur')}
           ORDER BY p."code" ASC`,
     args: [tenantId, ...consoleScopeArgs(tenantId), userId],
   })
@@ -744,7 +746,7 @@ async function attachRoleRelations(roles: ReturnType<typeof mapRole>[], tenantId
     sql: `SELECT ur.*, u."id" as u_id, u."name" as u_name, u."email" as u_email, u."emailVerified" as u_emailVerified, u."image" as u_image, u."avatar" as u_avatar, u."status" as u_status, u."createdAt" as u_createdAt, u."updatedAt" as u_updatedAt, ut."userId" IS NULL AS "external"
           FROM "UserRole" ur JOIN "User" u ON u."id" = ur."userId"
           LEFT JOIN "UserTenant" ut ON ut."userId" = u."id" AND ut."tenantId" = ?
-          WHERE ur."roleId" IN (${ph})`,
+          WHERE ur."roleId" IN (${ph}) AND ${activeGrant('ur')}`,
     args: [tenantId, ...ids],
   })
   const rp = await db.execute({
@@ -1054,7 +1056,7 @@ async function attachUserRoles(
     sql: `SELECT ur.*, r."id" as r_id, r."name" as r_name, r."code" as r_code, r."isDefault" as r_isDefault, r."applicationId" as r_applicationId, a."name" as a_name, a."code" as a_code, r."description" as r_description, r."tenantId" as r_tenantId, r."createdAt" as r_createdAt, r."updatedAt" as r_updatedAt
           FROM "UserRole" ur JOIN "Role" r ON r."id" = ur."roleId" AND r."tenantId" = ?
           LEFT JOIN "Application" a ON a."id" = r."applicationId"
-          WHERE ur."userId" IN (${ph})`,
+          WHERE ur."userId" IN (${ph}) AND ${activeGrant('ur')}`,
     args: [tenantId, ...ids],
   })
   const byUser = new Map<string, unknown[]>()
@@ -1065,6 +1067,7 @@ async function attachUserRoles(
       userId: String(row.userId),
       roleId: String(row.roleId),
       createdAt: String(row.createdAt),
+      expiresAt: row.expiresAt == null ? null : String(row.expiresAt),
       role: mapRole({
         id: row.r_id,
         name: row.r_name,
@@ -1094,7 +1097,7 @@ function canEditIdentity(row: Record<string, unknown>, tenantId: string, actorUs
 const IDENTITY_SQL = `(SELECT COUNT(*) FROM "UserTenant" x WHERE x."userId" = u."id") AS "membershipCount",
               (EXISTS (SELECT 1 FROM "UserRole" xr JOIN "Role" r ON r."id" = xr."roleId"
                 JOIN "Application" a ON a."id" = r."applicationId" AND a."code" = '${CONSOLE_APPLICATION_CODE}'
-                WHERE xr."userId" = u."id" AND r."tenantId" = ut."tenantId")
+                WHERE xr."userId" = u."id" AND r."tenantId" = ut."tenantId" AND ${activeGrant('xr')})
                 OR EXISTS (SELECT 1 FROM "OwnerTransferRequest" t WHERE t."tenantId" = ut."tenantId"
                   AND t."toUserId" = u."id" AND t."status" = 'pending')) AS "ownerManaged"`
 
@@ -1327,6 +1330,8 @@ export type UpdateUserInput = {
   avatar?: string | null
   status?: boolean
   roleIds?: string[]
+  /** 操作者看到的原有角色；与现状不符时拒绝，避免把刚到期或刚收回的角色又加回去 */
+  previousRoleIds?: string[]
   tenantRole?: 'admin' | 'member'
 }
 
@@ -1399,7 +1404,7 @@ export async function updateUser(
         args: [data.tenantRole, id, tenantId],
       })
     }
-    if (data.roleIds) await setUserRoles(tx, tenantId, id, data.roleIds, { userId: actorUserId })
+    if (data.roleIds) await setUserRoles(tx, tenantId, id, data.roleIds, { userId: actorUserId }, { previousRoleIds: data.previousRoleIds })
     return null
   })
   if (error) return { ok: false, error }
@@ -1413,6 +1418,7 @@ export async function updateUser(
  */
 export async function removeUserFromTenant(tenantId: string, userId: string, actor?: RoleActor) {
   await withWriteTx(async (tx) => {
+    await tx.batch(expiredGrantSweep())
     const held = await tx.execute({
       sql: `SELECT r."id", r."name", a."id" AS "applicationId", a."name" AS "applicationName" FROM "UserRole" ur
             JOIN "Role" r ON r."id" = ur."roleId" LEFT JOIN "Application" a ON a."id" = r."applicationId"

@@ -30,10 +30,15 @@ export const updateRoleBody = z.object({
 export const emailField = z.string({ error: '邮箱必填' }).trim().max(320, '邮箱过长').regex(/^[^\s@]+@[^\s@]+$/, '邮箱格式不正确')
 
 const assignedRoleIds = z.array(z.string(), { error: '角色列表格式不正确' }).max(1000, '角色列表过多')
-/** 按邮箱给某人加上本应用的角色，已有的保留 */
-export const addAssignmentBody = z.object({ email: emailField, roleIds: assignedRoleIds.min(1, '请选择角色') })
+/** 到期时间须在将来，统一存成 UTC；null 表示长期 */
+const expiresAt = z.iso.datetime({ offset: true, error: '到期时间格式不正确' })
+  .transform((value) => new Date(value).toISOString())
+  .refine((value) => value > new Date().toISOString(), '到期时间必须晚于现在')
+  .nullish()
+/** 按邮箱给某人加上本应用的角色，已有的保留，有效期只延长不缩短 */
+export const addAssignmentBody = z.object({ email: emailField, roleIds: assignedRoleIds.min(1, '请选择角色'), expiresAt })
 /** 把某人在本应用的角色改为给定列表，空列表表示全部收回 */
-export const setAssignmentBody = z.object({ roleIds: assignedRoleIds })
+export const setAssignmentBody = z.object({ roleIds: assignedRoleIds, expiresAt, previousRoleIds: idList('原有角色') })
 
 const userFields = {
   name: requiredText('姓名'),
@@ -45,7 +50,7 @@ const userFields = {
 }
 export const createUserBody = z.object(userFields)
 /** tenantRole 由路由按治理规则校验并返回稳定错误码 */
-export const updateUserBody = z.object({ ...userFields, tenantRole: z.unknown().optional() })
+export const updateUserBody = z.object({ ...userFields, previousRoleIds: idList('原有角色'), tenantRole: z.unknown().optional() })
 
 export const registerBody = z.object({
   csrfToken: z.string({ error: '请求无效' }),

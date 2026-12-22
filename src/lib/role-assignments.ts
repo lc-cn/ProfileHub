@@ -2,6 +2,7 @@ import type { Transaction } from '@libsql/client'
 import { getDb } from '@/lib/db'
 import { withWriteTx } from '@/lib/db-tx'
 import { maskEmail } from '@/lib/mask-email'
+import { activeGrant } from '@/lib/role-expiry'
 import { setUserRoles, type RoleActor } from '@/lib/role-policy'
 
 /**
@@ -17,7 +18,7 @@ export async function listAssignments(applicationId: string, tenantId: string, f
   const search = filter.search.trim()
   const like = `%${search.replace(/[\\%_]/g, '\\$&')}%`
   const from = `FROM "User" u LEFT JOIN "UserTenant" ut ON ut."userId" = u."id" AND ut."tenantId" = ?
-    WHERE EXISTS (SELECT 1 FROM "UserRole" ur JOIN "Role" r ON r."id" = ur."roleId" WHERE ur."userId" = u."id" AND r."applicationId" = ?)
+    WHERE EXISTS (SELECT 1 FROM "UserRole" ur JOIN "Role" r ON r."id" = ur."roleId" WHERE ur."userId" = u."id" AND r."applicationId" = ? AND ${activeGrant('ur')})
     ${search ? `AND (u."name" LIKE ? ESCAPE '\\' OR (ut."userId" IS NOT NULL AND u."email" LIKE ? ESCAPE '\\'))` : ''}`
   const args = [tenantId, applicationId, ...(search ? [like, like] : [])]
   const db = getDb()
@@ -31,8 +32,8 @@ export async function listAssignments(applicationId: string, tenantId: string, f
   ], 'read')
   const ids = people.rows.map((row) => String(row.id))
   const held = ids.length ? await db.execute({
-    sql: `SELECT ur."userId", ur."createdAt", r."id", r."name", r."code" FROM "UserRole" ur JOIN "Role" r ON r."id" = ur."roleId"
-          WHERE r."applicationId" = ? AND ur."userId" IN (${ids.map(() => '?').join(',')}) ORDER BY r."name"`,
+    sql: `SELECT ur."userId", ur."createdAt", ur."expiresAt", r."id", r."name", r."code" FROM "UserRole" ur JOIN "Role" r ON r."id" = ur."roleId"
+          WHERE r."applicationId" = ? AND ${activeGrant('ur')} AND ur."userId" IN (${ids.map(() => '?').join(',')}) ORDER BY r."name"`,
     args: [applicationId, ...ids],
   }) : { rows: [] }
   return {
@@ -49,6 +50,7 @@ export async function listAssignments(applicationId: string, tenantId: string, f
       external: !!Number(row.external),
       roles: held.rows.filter((r) => r.userId === row.id).map((r) => ({
         id: String(r.id), name: String(r.name), code: String(r.code), createdAt: String(r.createdAt),
+        expiresAt: r.expiresAt == null ? null : String(r.expiresAt),
       })),
     })),
   }
@@ -72,7 +74,7 @@ async function findAssignable(tx: Transaction, tenantId: string, email: string):
 }
 
 const heldRoleIds = async (tx: Transaction, applicationId: string, userId: string) => (await tx.execute({
-  sql: `SELECT r."id" FROM "UserRole" ur JOIN "Role" r ON r."id" = ur."roleId" WHERE ur."userId" = ? AND r."applicationId" = ?`,
+  sql: `SELECT r."id" FROM "UserRole" ur JOIN "Role" r ON r."id" = ur."roleId" WHERE ur."userId" = ? AND r."applicationId" = ? AND ${activeGrant('ur')}`,
   args: [userId, applicationId],
 })).rows.map((row) => String(row.id))
 
@@ -82,24 +84,30 @@ async function allBelongTo(tx: Transaction, applicationId: string, roleIds: stri
   return roleIds.every((id) => known.has(id))
 }
 
-/** 给某人加上本应用的角色，已有的保留。各种找不到的情况不作区分，避免用来探测账号。 */
+/** 给某人加上本应用的角色，已有的保留，有效期只延长不缩短。各种找不到的情况不作区分，避免用来探测账号。 */
 export async function addAssignment(
-  applicationId: string, tenantId: string, input: { email: string; roleIds: string[] }, actor: RoleActor
+  applicationId: string, tenantId: string, input: { email: string; roleIds: string[]; expiresAt?: string | null }, actor: RoleActor
 ): Promise<AssignmentResult> {
   return withWriteTx(async (tx) => {
     if (!(await allBelongTo(tx, applicationId, input.roleIds))) return 'invalid_role'
     const userId = await findAssignable(tx, tenantId, input.email)
     if (!userId) return 'account_not_found'
-    const roleIds = [...(await heldRoleIds(tx, applicationId, userId)), ...input.roleIds]
-    await setUserRoles(tx, tenantId, userId, roleIds, actor, applicationId)
+    await setUserRoles(tx, tenantId, userId, input.roleIds, actor, {
+      applicationId,
+      keepOthers: true,
+      // 省略到期时间等于长期，已有的临时角色也随之变为长期
+      expiry: { roleIds: input.roleIds, at: input.expiresAt ?? null, extendOnly: true },
+    })
     return 'ok'
   })
 }
 
-/** 调整某人在本应用的角色。组织外的人须已持有本应用的角色，首次分配只能通过 `addAssignment`。 */
+/** 调整某人在本应用的角色。给出 `expiresAt` 时用于全部 `roleIds`，省略时已有的有效期不变。组织外的人须已持有本应用的角色，首次分配只能通过 `addAssignment`。 */
 export async function setAssignment(
-  applicationId: string, tenantId: string, userId: string, roleIds: string[], actor: RoleActor
+  applicationId: string, tenantId: string, userId: string,
+  input: { roleIds: string[]; expiresAt?: string | null; previousRoleIds?: string[] }, actor: RoleActor
 ): Promise<AssignmentResult> {
+  const { roleIds, expiresAt, previousRoleIds } = input
   return withWriteTx(async (tx) => {
     if (!(await allBelongTo(tx, applicationId, roleIds))) return 'invalid_role'
     const member = await tx.execute({
@@ -107,7 +115,9 @@ export async function setAssignment(
       args: [userId, tenantId],
     })
     if (!member.rows[0] && !(await heldRoleIds(tx, applicationId, userId)).length) return 'not_assigned'
-    await setUserRoles(tx, tenantId, userId, roleIds, actor, applicationId)
+    await setUserRoles(tx, tenantId, userId, roleIds, actor, {
+      applicationId, previousRoleIds, expiry: expiresAt === undefined ? undefined : { roleIds, at: expiresAt },
+    })
     return 'ok'
   })
 }
