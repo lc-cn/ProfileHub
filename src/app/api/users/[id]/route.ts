@@ -16,6 +16,7 @@ import { governanceForbiddenResponse, requireActorTenantRole } from '@/lib/gover
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
 import { updateUserBody, parseJsonBody } from '@/lib/request-schemas'
+import { rolePolicyResponse } from '@/lib/role-policy-response'
 import { requireTenantId } from '@/lib/tenant-server'
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -90,6 +91,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     }
     return NextResponse.json(result.user)
   } catch (error: unknown) {
+    const denied = rolePolicyResponse(error)
+    if (denied) return denied
     console.error(error)
     if (isUniqueConstraintError(error)) {
       return NextResponse.json({ error: '邮箱已存在' }, { status: 400 })
@@ -115,7 +118,7 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     const rbac = await guardTenantRbac(session, tenantRes, PermissionCodes.USER_DELETE, request)
     if (rbac) return rbac
 
-    await removeUserFromTenant(tenantRes, id)
+    await removeUserFromTenant(tenantRes, id, actor)
     return NextResponse.json({ message: '已从当前租户移除' })
   } catch (error) {
     console.error(error)

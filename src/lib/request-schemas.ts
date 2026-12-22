@@ -15,7 +15,16 @@ export const featureBody = z.object({
 export const permissionBody = z.object({
   name: requiredText('权限名'), code: requiredText('编码'), description, featureId: requiredText('所属功能'),
 })
-export const roleBody = z.object({ name: requiredText('角色名'), description, permissionIds: idList('权限列表') })
+const roleFields = { name: requiredText('角色名'), description, permissionIds: idList('权限列表') }
+export const createRoleBody = z.object({
+  ...roleFields,
+  applicationId: requiredText('所属应用'),
+  code: requiredText('角色编码', 64).regex(/^[a-z0-9][a-z0-9_-]*$/, '角色编码只能包含小写字母、数字、连字符和下划线，并以字母或数字开头'),
+})
+/** 应用和编码创建后固定；仅用于确认没有改动，或为未归属的旧角色补选应用 */
+export const updateRoleBody = z.object({
+  ...roleFields, applicationId: requiredText('所属应用').optional(), code: requiredText('角色编码').optional(),
+})
 
 export const emailField = z.string({ error: '邮箱必填' }).trim().max(320, '邮箱过长').regex(/^[^\s@]+@[^\s@]+$/, '邮箱格式不正确')
 

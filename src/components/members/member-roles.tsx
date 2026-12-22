@@ -14,7 +14,7 @@ import { useToast } from '@/hooks/use-toast'
 import { useI18n } from '@/i18n/context'
 import { requestJson } from '@/lib/request-json'
 
-type Role = { id: string; name: string; description?: string | null }
+type Role = { id: string; name: string; description?: string | null; application?: { name: string } | null }
 
 /** 成员的业务角色：平时只显示已有的，分配时在弹窗里挑选 */
 export function MemberRoles({ member, canAssign }: { member: MemberRecord; canAssign: boolean }) {
@@ -54,7 +54,7 @@ function AssignDialog({ member, onClose }: { member: MemberRecord; onClose: () =
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const query = search.trim().toLowerCase()
-  const visible = (roles.data ?? []).filter((role) => `${role.name}\n${role.description ?? ''}`.toLowerCase().includes(query))
+  const visible = (roles.data ?? []).filter((role) => `${role.name}\n${role.description ?? ''}\n${role.application?.name ?? ''}`.toLowerCase().includes(query))
 
   async function save() {
     setSaving(true)
@@ -79,8 +79,11 @@ function AssignDialog({ member, onClose }: { member: MemberRecord; onClose: () =
         <div className="app-picker-grid">
           {visible.map((role) => (
             <label key={role.id} className="app-picker-item">
-              <Checkbox checked={roleIds.includes(role.id)} onCheckedChange={(checked) => setRoleIds((prev) => (checked === true ? [...prev, role.id] : prev.filter((id) => id !== role.id)))} />
-              <span className="min-w-0 break-words">{role.name}</span>
+              <Checkbox disabled={!role.application && !roleIds.includes(role.id)} checked={roleIds.includes(role.id)} onCheckedChange={(checked) => setRoleIds((prev) => (checked === true ? [...prev, role.id] : prev.filter((id) => id !== role.id)))} />
+              <span className="min-w-0 break-words">
+                <span className="block">{role.name}</span>
+                <span className="block text-[0.8125rem] text-muted-foreground">{role.application?.name ?? t('roles.unassigned')}</span>
+              </span>
             </label>
           ))}
         </div>

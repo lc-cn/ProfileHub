@@ -117,7 +117,10 @@ CREATE TABLE IF NOT EXISTS "Role" (
     "tenantId" TEXT NOT NULL,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT "Role_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    "applicationId" TEXT,
+    "code" TEXT,
+    CONSTRAINT "Role_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "Role_applicationId_fkey" FOREIGN KEY ("applicationId") REFERENCES "Application" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS "UserRole" (
@@ -198,6 +201,21 @@ CREATE TABLE IF NOT EXISTS "RolePermission" (
     CONSTRAINT "RolePermission_permissionId_fkey" FOREIGN KEY ("permissionId") REFERENCES "Permission" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS "RoleChangeLog" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantId" TEXT NOT NULL,
+    "action" TEXT NOT NULL,
+    "actorUserId" TEXT,
+    "targetUserId" TEXT,
+    "applicationId" TEXT,
+    "applicationName" TEXT,
+    "roleId" TEXT NOT NULL,
+    "roleName" TEXT NOT NULL,
+    "detailJson" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "RoleChangeLog_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS "SystemConfig" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "key" TEXT NOT NULL,
@@ -213,7 +231,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS "Account_provider_providerAccountId_key" ON "A
 CREATE UNIQUE INDEX IF NOT EXISTS "Session_sessionToken_key" ON "Session"("sessionToken");
 CREATE UNIQUE INDEX IF NOT EXISTS "VerificationToken_token_key" ON "VerificationToken"("token");
 CREATE UNIQUE INDEX IF NOT EXISTS "VerificationToken_identifier_token_key" ON "VerificationToken"("identifier", "token");
-CREATE UNIQUE INDEX IF NOT EXISTS "Role_tenantId_name_key" ON "Role"("tenantId", "name");
+CREATE UNIQUE INDEX IF NOT EXISTS "Role_applicationId_name_key" ON "Role"("applicationId", "name");
+CREATE UNIQUE INDEX IF NOT EXISTS "Role_applicationId_code_key" ON "Role"("applicationId", "code");
+CREATE INDEX IF NOT EXISTS "Role_tenantId_idx" ON "Role"("tenantId");
+CREATE INDEX IF NOT EXISTS "RoleChangeLog_tenantId_createdAt_idx" ON "RoleChangeLog"("tenantId", "createdAt");
 CREATE UNIQUE INDEX IF NOT EXISTS "Application_tenantId_name_key" ON "Application"("tenantId", "name");
 CREATE UNIQUE INDEX IF NOT EXISTS "Application_tenantId_code_key" ON "Application"("tenantId", "code");
 CREATE UNIQUE INDEX IF NOT EXISTS "OAuth2Client_applicationId_key" ON "OAuth2Client"("applicationId");

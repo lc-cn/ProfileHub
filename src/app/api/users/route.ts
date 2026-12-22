@@ -6,6 +6,7 @@ import { governanceForbiddenResponse, requireActorTenantRole } from '@/lib/gover
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
 import { createUserBody, parseJsonBody } from '@/lib/request-schemas'
+import { rolePolicyResponse } from '@/lib/role-policy-response'
 import { requireTenantId, requireUserId } from '@/lib/tenant-server'
 
 export async function GET(request: NextRequest) {
@@ -53,10 +54,12 @@ export async function POST(request: NextRequest) {
       avatar,
       status,
       roleIds,
-    })
+    }, actor)
     if (!user) return emailTaken()
     return NextResponse.json(user, { status: 201 })
   } catch (error: unknown) {
+    const denied = rolePolicyResponse(error)
+    if (denied) return denied
     console.error(error)
     if (isUniqueConstraintError(error)) {
       return emailTaken()

@@ -4,7 +4,8 @@ import { deletePermission, getPermissionById, isUniqueConstraintError, updatePer
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
 import { permissionBody, parseJsonBody } from '@/lib/request-schemas'
-import { requireTenantId } from '@/lib/tenant-server'
+import { rolePolicyResponse } from '@/lib/role-policy-response'
+import { requireTenantId, requireUserId } from '@/lib/tenant-server'
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -38,6 +39,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     if (!permission) return NextResponse.json({ error: '权限或功能无效' }, { status: 400 })
     return NextResponse.json(permission)
   } catch (error: unknown) {
+    const denied = rolePolicyResponse(error)
+    if (denied) return denied
     if (isUniqueConstraintError(error)) {
       return NextResponse.json({ error: '该功能下权限编码已存在' }, { status: 400 })
     }
@@ -52,10 +55,14 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     if (tenantRes instanceof Response) return tenantRes
     const rbac = await guardTenantRbac(session, tenantRes, PermissionCodes.PERM_DELETE, request)
     if (rbac) return rbac
+    const actor = requireUserId(session)
+    if (actor instanceof Response) return actor
     const { id } = await params
-    await deletePermission(id, tenantRes)
+    await deletePermission(id, tenantRes, { userId: actor })
     return NextResponse.json({ message: '删除成功' })
-  } catch (error) {
+  } catch (error: unknown) {
+    const denied = rolePolicyResponse(error)
+    if (denied) return denied
     return NextResponse.json({ error: '删除权限失败' }, { status: 500 })
   }
 }

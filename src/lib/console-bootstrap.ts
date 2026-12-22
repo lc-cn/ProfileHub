@@ -4,6 +4,8 @@ import { PermissionCodes as P, type PermissionCode } from './permission-codes.ts
 /** ProfileHub 控制台自身对应的应用编码；只有它名下的权限码能授予控制台权限。 */
 export const CONSOLE_APPLICATION_CODE = 'rbac-admin'
 export const CONSOLE_ADMIN_ROLE_NAME = '超级管理员'
+/** 内置管理员角色的编码。名称可以改，因此识别它只看编码。 */
+export const CONSOLE_ADMIN_ROLE_CODE = 'admin'
 
 type CatalogFeature = { code: string; name: string; description: string; permissions: [PermissionCode, string][] }
 
@@ -54,8 +56,11 @@ export async function bootstrapConsoleForTenant(db: BatchExecutor, tenantId: str
       args: [id(), 'ProfileHub 控制台', CONSOLE_APPLICATION_CODE, '控制台自身的权限目录，请勿删除', tenantId, now, now, ...consoleApp],
     },
     {
-      sql: `INSERT OR IGNORE INTO "Role" ("id","name","description","tenantId","createdAt","updatedAt") VALUES (?,?,?,?,?,?)`,
-      args: [id(), CONSOLE_ADMIN_ROLE_NAME, '拥有本组织的全部控制台权限', tenantId, now, now],
+      sql: `INSERT OR IGNORE INTO "Role" ("id","name","code","description","tenantId","applicationId","createdAt","updatedAt")
+            SELECT ?, CASE WHEN EXISTS (SELECT 1 FROM "Role" x WHERE x."applicationId" = a."id" AND x."name" = ?) THEN ? ELSE ? END,
+              ?,?,a."tenantId",a."id",?,? FROM "Application" a WHERE a."tenantId" = ? AND a."code" = ?`,
+      // 旧组织可能另有同名但已被删减权限的角色，此时换一个名称
+      args: [id(), CONSOLE_ADMIN_ROLE_NAME, `${CONSOLE_ADMIN_ROLE_NAME}（内置）`, CONSOLE_ADMIN_ROLE_NAME, CONSOLE_ADMIN_ROLE_CODE, '拥有本组织的全部控制台权限', now, now, ...consoleApp],
     },
     ...CONSOLE_PERMISSION_CATALOG.flatMap((feature) => [
       {
@@ -73,27 +78,29 @@ export async function bootstrapConsoleForTenant(db: BatchExecutor, tenantId: str
     {
       sql: `INSERT OR IGNORE INTO "RolePermission" ("roleId","permissionId","createdAt")
             SELECT r."id", p."id", ? FROM "Role" r
-            JOIN "Application" a ON a."tenantId" = r."tenantId" AND a."code" = ?
+            JOIN "Application" a ON a."id" = r."applicationId"
             JOIN "Feature" f ON f."applicationId" = a."id"
             JOIN "Permission" p ON p."featureId" = f."id" AND p."code" IN (${codes.map(() => '?').join(',')})
-            WHERE r."tenantId" = ? AND r."name" = ?`,
-      args: [now, CONSOLE_APPLICATION_CODE, ...codes, tenantId, CONSOLE_ADMIN_ROLE_NAME],
+            WHERE a."tenantId" = ? AND a."code" = ? AND r."code" = ?`,
+      args: [now, ...codes, ...consoleApp, CONSOLE_ADMIN_ROLE_CODE],
     },
     {
       sql: `INSERT OR IGNORE INTO "UserRole" ("userId","roleId","createdAt")
-            SELECT ?, "id", ? FROM "Role" WHERE "tenantId" = ? AND "name" = ?`,
-      args: [ownerUserId, now, tenantId, CONSOLE_ADMIN_ROLE_NAME],
+            SELECT ?, r."id", ? FROM "Role" r JOIN "Application" a ON a."id" = r."applicationId"
+            WHERE a."tenantId" = ? AND a."code" = ? AND r."code" = ?`,
+      args: [ownerUserId, now, ...consoleApp, CONSOLE_ADMIN_ROLE_CODE],
     },
   ])
 }
 
-/** 找出还没有控制台应用的组织并补齐；已自行调整过权限的组织不受影响。 */
+/** 找出还没有控制台应用或内置管理员角色的组织并补齐；已有内置角色的组织不受影响。 */
 export async function bootstrapMissingConsoles(db: Client, opts: { apply: boolean }): Promise<{ id: string; name: string }[]> {
   const { rows } = await db.execute({
     sql: `SELECT t."id", t."name", ut."userId" FROM "Tenant" t
           JOIN "UserTenant" ut ON ut."tenantId" = t."id" AND ut."tenantRole" = 'owner'
-          WHERE NOT EXISTS (SELECT 1 FROM "Application" a WHERE a."tenantId" = t."id" AND a."code" = ?)`,
-    args: [CONSOLE_APPLICATION_CODE],
+          WHERE NOT EXISTS (SELECT 1 FROM "Application" a JOIN "Role" r ON r."applicationId" = a."id" AND r."code" = ?
+            WHERE a."tenantId" = t."id" AND a."code" = ?)`,
+    args: [CONSOLE_ADMIN_ROLE_CODE, CONSOLE_APPLICATION_CODE],
   })
   if (opts.apply) {
     for (const row of rows) {

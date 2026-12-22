@@ -146,7 +146,8 @@ function TransferDialog({ endpoint, organizationName, onClose }: { endpoint: str
       onClose={() => onClose(false)}
       onSubmit={() => void submit()}
     >
-      <p className="rounded-xl bg-warning-soft px-4 py-3 text-sm leading-[1.375rem]">{t('console.transferWarning')}</p>
+      <p className="rounded-xl bg-warning-soft px-4 py-3 text-sm leading-[1.375rem]">{t('console.transferPrepare')}</p>
+      <p className="text-sm leading-[1.375rem] text-muted-foreground">{t('console.transferWarning')}</p>
       <fieldset className="min-w-0 space-y-2">
         <legend className="mb-2 text-sm font-medium">{t('console.transferTo')}</legend>
         <SearchInput value={search} onChange={setSearch} label={t('organizationsCurrent.members.searchPlaceholder')} />
