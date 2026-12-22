@@ -79,8 +79,8 @@ const withAuth = auth((req) => {
   const isLogin = pathname === '/login'
   const token = req.auth as AuthToken | null | undefined
 
-  // 授权端点自己处理未登录的情况，先校验请求再让用户登录
-  if (!token?.user && pathname === '/oauth/authorize') return NextResponse.next()
+  // 授权端点和同意接口自己处理未登录的情况：前者先校验请求再让用户登录，后者把会话失效的用户带回授权端点
+  if (!token?.user && (pathname === '/oauth/authorize' || pathname === '/api/oauth/consent')) return NextResponse.next()
 
   if (!token?.user && !isLogin) {
     const url = req.nextUrl.clone()

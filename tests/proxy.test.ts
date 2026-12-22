@@ -38,7 +38,7 @@ test('the sign-in page is reachable again only when a fresh sign-in is requested
   for (const auth of [null, member, admin]) assert.equal(await visit('/logout?ticket=x', auth), null)
   // 授权端点先校验请求，再自己引导登录；说明页不需要登录
   for (const auth of [null, member, admin]) {
-    for (const path of ['/oauth/authorize?client_id=c', '/oauth/problem?client_id=c']) assert.equal(await visit(path, auth), null, path)
+    for (const path of ['/oauth/authorize?client_id=c', '/oauth/problem?client_id=c', '/api/oauth/consent']) assert.equal(await visit(path, auth), null, path)
   }
   assert.equal((await visit('/oauth/consent?client_id=c', null))?.pathname, '/login')
 })
