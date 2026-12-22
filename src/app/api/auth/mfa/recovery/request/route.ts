@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
     if (!canMail && !recoveryLogEnabled()) {
       return NextResponse.json({ error: '当前无法发送恢复邮件，请联系管理员' }, { status: 503 })
     }
-    if (!(await reserveRequest(mailLimits(user.email, clientIpFromHeaders(req.headers))))) {
+    if (!(await reserveRequest(mailLimits(user.email, clientIpFromHeaders(req.headers), 'recovery')))) {
       return NextResponse.json({ error: '请求过于频繁，请稍后再试' }, { status: 429 })
     }
 

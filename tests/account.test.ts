@@ -18,6 +18,7 @@ type TestSession = { user: { id: string; email?: string }; authTime?: number; mf
 let session: TestSession = null
 let mails: { to: string; subject: string; text: string }[] = []
 let mailOn = true
+mock.module('../src/lib/run-after.ts', { namedExports: { runAfter: () => {} } })
 mock.module('../src/auth.ts', { namedExports: { auth: async () => session } })
 mock.module('../src/lib/mailer.ts', { namedExports: {
   mailConfigured: () => mailOn,
@@ -172,6 +173,7 @@ test('passkey sign-in fails the same way whether or not the account has one', as
 
 test('two-step recovery sends a link, or says it cannot', async () => {
   await security.upsertUserMfaRow('bob', { mfaEnabled: true })
+  for (let i = 0; i < 4; i++) await reserveRequest(mailLimits('bob@example.test', '203.0.113.9'))
   as('bob', { mfaPending: true })
   assert.equal((await recoveryRequest.POST(req('POST'))).status, 200)
   assert.equal(mails[0].to, 'bob@example.test')

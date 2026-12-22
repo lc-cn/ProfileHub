@@ -1,4 +1,5 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "pnpm run build && pnpm run db:deploy"
+  "buildCommand": "pnpm run build && pnpm run db:deploy",
+  "crons": [{ "path": "/api/cron/logout-notices", "schedule": "0 19 * * *" }]
 }

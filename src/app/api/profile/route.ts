@@ -8,6 +8,7 @@ import { clientIpFromHeaders } from '@/lib/client-ip'
 import { requireBusinessSession } from '@/lib/console-auth'
 import { requestEmailVerification } from '@/lib/email-change'
 import { confirmIdentity, signedInRecently } from '@/lib/identity-check'
+import { sendNoticesNow } from '@/lib/logout-notices'
 import { mailConfigured } from '@/lib/mailer'
 import { emailField } from '@/lib/request-schemas'
 
@@ -137,6 +138,7 @@ export async function DELETE(request: NextRequest) {
     if (denied) return denied
 
     await deleteUserAccountGlobally(userId)
+    sendNoticesNow()
     return NextResponse.json({ ok: true })
   } catch (e) {
     console.error(e)

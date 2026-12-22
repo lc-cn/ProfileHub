@@ -3,8 +3,8 @@ import bcrypt from 'bcryptjs'
 import { getDb, isUniqueConstraintError, newId, nowIso } from '@/lib/db'
 import { withWriteTx } from '@/lib/db-tx'
 import { parseAccessPolicy, type OAuthAccessPolicy } from '@/lib/oauth2/client-access'
-import { normalizeDisplayUrl, normalizeRedirectUris, OAuthClientInputError } from '@/lib/oauth2/client-uris'
-import { mapOAuth2ClientRow, parseGrantTypesCsv, parseRedirectUris, type OAuth2ClientRow } from '@/lib/oauth2/store'
+import { normalizeBackchannelLogoutUri, normalizeDisplayUrl, normalizeRedirectUris, OAuthClientInputError } from '@/lib/oauth2/client-uris'
+import { OAUTH_CLIENT_TABLES, mapOAuth2ClientRow, parseGrantTypesCsv, parseRedirectUris, type OAuth2ClientRow } from '@/lib/oauth2/store'
 
 export type OAuth2ClientAdminDto = {
   id: string
@@ -25,6 +25,7 @@ export type OAuth2ClientAdminDto = {
   refreshTokenTtlDays: number
   authorizationCodeTtlMinutes: number
   accessPolicy: OAuthAccessPolicy
+  backchannelLogoutUri: string | null
   /** 上一把密钥仍有效时的失效时间，否则为 null */
   previousSecretExpiresAt: string | null
   createdAt: string
@@ -49,6 +50,7 @@ export type EnableOAuthForApplicationInput = {
   refreshTokenTtlDays?: number
   authorizationCodeTtlMinutes?: number
   accessPolicy?: unknown
+  backchannelLogoutUri?: unknown
 }
 
 function grantsToCsv(grantRefresh: boolean): string {
@@ -94,6 +96,7 @@ function toDto(row: OAuth2ClientRow): OAuth2ClientAdminDto {
     refreshTokenTtlDays: normRefreshDays(row.refreshTokenTtlDays, 30),
     authorizationCodeTtlMinutes: normCodeMin(row.authorizationCodeTtlMinutes, 10),
     accessPolicy: row.accessPolicy,
+    backchannelLogoutUri: row.backchannelLogoutUri,
     previousSecretExpiresAt:
       row.previousClientSecretExpiresAt && row.previousClientSecretExpiresAt > nowIso()
         ? row.previousClientSecretExpiresAt
@@ -181,6 +184,7 @@ export async function enableOAuthForApplication(
   const redirectUris = normalizeRedirectUris(input.redirectUris)
   if (!redirectUris.length) throw new OAuthClientInputError('至少填写一个回调 URI')
 
+  const backchannelLogoutUri = normalizeBackchannelLogoutUri(input.backchannelLogoutUri, redirectUris)
   const postLogoutRedirectUris = normalizeRedirectUris(input.postLogoutRedirectUris ?? [])
   const postLogoutJson = JSON.stringify(postLogoutRedirectUris)
 
@@ -221,8 +225,8 @@ export async function enableOAuthForApplication(
           "id","applicationId","clientId","clientSecretHash","redirectUrisJson","allowedScopes",
           "logoUrl","clientUri","policyUri","tosUri","postLogoutRedirectUrisJson","jwksUri",
           "allowedGrantTypes","accessTokenTtlSeconds","refreshTokenTtlDays","authorizationCodeTtlMinutes",
-          "accessPolicy","createdAt","updatedAt"
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          "accessPolicy","backchannelLogoutUri","createdAt","updatedAt"
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         args: [
           oauthId,
           applicationId,
@@ -241,6 +245,7 @@ export async function enableOAuthForApplication(
           refreshTokenTtlDays,
           authorizationCodeTtlMinutes,
           parseAccessPolicy(input.accessPolicy),
+          backchannelLogoutUri,
           t,
           t,
         ],
@@ -279,6 +284,7 @@ export async function updateOAuth2ClientAdmin(
     refreshTokenTtlDays?: number
     authorizationCodeTtlMinutes?: number
     accessPolicy?: unknown
+    backchannelLogoutUri?: unknown
     /** 更换密钥时旧密钥继续可用的小时数（0–168），默认立即失效 */
     secretGraceHours?: unknown
   }
@@ -356,6 +362,10 @@ export async function updateOAuth2ClientAdmin(
   }
   const accessPolicy = input.accessPolicy === undefined ? existing.accessPolicy : parseAccessPolicy(input.accessPolicy)
 
+  // 回调地址变更后也要重新核对是否同源
+  const backchannelLogoutUri = normalizeBackchannelLogoutUri(
+    input.backchannelLogoutUri === undefined ? existing.backchannelLogoutUri : input.backchannelLogoutUri, redirectUris)
+
   const logoUrl = input.logoUrl !== undefined ? normalizeDisplayUrl(input.logoUrl, '应用图标 URL') : existing.logoUrl
   const clientUri = input.clientUri !== undefined ? normalizeDisplayUrl(input.clientUri, '应用主页 URL') : existing.clientUri
   const policyUri = input.policyUri !== undefined ? normalizeDisplayUrl(input.policyUri, '隐私政策 URL') : existing.policyUri
@@ -388,6 +398,7 @@ export async function updateOAuth2ClientAdmin(
           "refreshTokenTtlDays"=?,
           "authorizationCodeTtlMinutes"=?,
           "accessPolicy"=?,
+          "backchannelLogoutUri"=?,
           "previousClientSecretHash"=?,
           "previousClientSecretExpiresAt"=?,
           "updatedAt"=?
@@ -407,6 +418,7 @@ export async function updateOAuth2ClientAdmin(
           refreshTokenTtlDays,
           authorizationCodeTtlMinutes,
           accessPolicy,
+          backchannelLogoutUri,
           previousHash,
           previousExpiresAt,
           t,
@@ -436,8 +448,8 @@ export async function deleteOAuth2ClientAdmin(applicationId: string): Promise<bo
   const featureCount = Number((fc.rows[0] as unknown as { c: number }).c)
 
   await db.batch([
-    // 令牌表按 clientId 关联且无外键，须一并清理，否则同名 client_id 重建后旧令牌会复活
-    ...['OAuth2RefreshToken', 'OAuth2AuthorizationCode'].map((table) => ({
+    // 不清理的话，同名 client_id 重建后旧令牌会复活
+    ...OAUTH_CLIENT_TABLES.map((table) => ({
       sql: `DELETE FROM "${table}" WHERE "clientId" IN (SELECT "clientId" FROM "OAuth2Client" WHERE "applicationId" = ?)`,
       args: [applicationId],
     })),

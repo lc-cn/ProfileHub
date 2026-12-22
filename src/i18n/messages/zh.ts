@@ -373,6 +373,8 @@ export const zh = {
     redirectUris: '登录回调 URI',
     hintRedirect: '授权成功后的 redirect_uri，须与授权请求完全一致；每行一个。',
     postLogoutUris: '登出后回调 URI',
+    backchannelLogoutUri: '停用通知地址',
+    hintBackchannelLogout: '可选。账号被停用或删除时，ProfileHub 会立即通知这个地址，让应用结束该用户的会话。须为 https，且与某个回调 URI 同域名。',
     hintPostLogout: "退出后可返回的完整地址，每行一个。不填写时，仅在 ProfileHub 完成退出。",
     grantRefresh: "允许刷新访问令牌",
     hintGrantRefresh: '关闭后不会签发刷新令牌，且不能请求 offline_access scope。',

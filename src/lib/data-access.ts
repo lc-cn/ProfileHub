@@ -2,6 +2,8 @@ import { getDb, newId, nowIso, boolFromSql, isUniqueConstraintError } from '@/li
 import { ORGANIZATIONS_CURRENT_MEMBERS_PAGE_SIZE } from '@/lib/organizations-current-members-params'
 import { resolveTenantLifecycleDisplay, type TenantLifecycleDisplay } from '@/lib/tenant-lifecycle-display'
 import { hashInvitationToken, newInvitationPlainToken } from '@/lib/invitation-token'
+import { OAUTH_CLIENT_TABLES } from '@/lib/oauth2/store'
+import { cancelDisabledNotices, enqueueLogoutNotices } from '@/lib/logout-notices'
 import { hashPassword, isPasswordHash } from '@/lib/password'
 import { withWriteTx } from '@/lib/db-tx'
 import { bootstrapConsoleForTenant, CONSOLE_APPLICATION_CODE } from '@/lib/console-bootstrap'
@@ -392,8 +394,8 @@ export async function updateApplication(
 export async function deleteApplication(id: string, tenantId: string) {
   const db = getDb()
   await db.batch([
-    // 刷新令牌按 clientId 关联且无外键：不清理的话，日后同名 client_id 重建会让旧令牌复活
-    ...['OAuth2RefreshToken', 'OAuth2AuthorizationCode'].map((table) => ({
+    // 这些表按 clientId 关联且无外键：不清理的话，日后同名 client_id 重建会让旧令牌复活，或收到旧通知
+    ...OAUTH_CLIENT_TABLES.map((table) => ({
       sql: `DELETE FROM "${table}" WHERE "clientId" IN (
               SELECT o."clientId" FROM "OAuth2Client" o JOIN "Application" a ON a."id" = o."applicationId"
               WHERE a."id" = ? AND a."tenantId" = ?)`,
@@ -1048,6 +1050,52 @@ async function revokeUserRefreshTokens(tx: Transaction, userId: string) {
   })
 }
 
+/** 停用后通知已接入的应用；恢复时取消还没送达的停用通知。须与状态变更在同一事务内调用。 */
+async function onStatusChange(tx: Transaction, userId: string, active: boolean, changedAt: string) {
+  if (!active) return enqueueLogoutNotices(tx, userId, 'disabled')
+  await cancelDisabledNotices(tx, userId)
+  // 下游以“登录时间晚于停用时间”判断是否恢复，两者精确到秒：同一秒内恢复时等到下一秒
+  const sinceChange = Date.now() - Math.floor(Date.parse(changedAt) / 1000) * 1000
+  if (sinceChange >= 0 && sinceChange < 1000) await new Promise((resolve) => setTimeout(resolve, 1000 - sinceChange))
+}
+
+/** 平台管理员停用或恢复任意账号。平台停用的账号，组织管理员不能恢复。 */
+export async function setAccountStatus(userId: string, active: boolean): Promise<'changed' | 'unchanged' | 'not_found'> {
+  return withWriteTx(async (tx) => {
+    const { rows } = await tx.execute({ sql: `SELECT "status","platformDisabledAt","updatedAt" FROM "User" WHERE "id" = ?`, args: [userId] })
+    if (!rows[0]) return 'not_found'
+    if (boolFromSql(rows[0].status) === active) {
+      if (active || rows[0].platformDisabledAt != null) return 'unchanged'
+      // 组织已停用的账号，平台再次停用时只记下平台的决定
+      await tx.execute({ sql: `UPDATE "User" SET "platformDisabledAt" = ? WHERE "id" = ?`, args: [nowIso(), userId] })
+      return 'changed'
+    }
+    if (!active) await revokeUserRefreshTokens(tx, userId)
+    await onStatusChange(tx, userId, active, String(rows[0].updatedAt))
+    await tx.execute({
+      sql: `UPDATE "User" SET "status" = ?, "platformDisabledAt" = ?, "credentialVersion" = "credentialVersion" + ?, "updatedAt" = ? WHERE "id" = ?`,
+      args: [active ? 1 : 0, active ? null : nowIso(), active ? 0 : 1, nowIso(), userId],
+    })
+    return 'changed'
+  })
+}
+
+export type AccountSummary = { id: string; name: string; email: string; status: boolean }
+
+/** 跨组织查找账号，最多 50 条，最近创建的在前 */
+export async function searchAccounts(search: string): Promise<AccountSummary[]> {
+  const like = `%${search.toLowerCase().replace(/[\\%_]/g, '\\$&')}%`
+  const r = await getDb().execute({
+    sql: `SELECT "id","name","email","status" FROM "User"
+          WHERE LOWER("email") LIKE ? ESCAPE '\\' OR LOWER("name") LIKE ? ESCAPE '\\' OR "id" = ?
+          ORDER BY "createdAt" DESC LIMIT 50`,
+    args: [like, like, search],
+  })
+  return r.rows.map((row) => ({
+    id: String(row.id), name: String(row.name), email: String(row.email), status: boolFromSql(row.status),
+  }))
+}
+
 /** 历史明文密码在下次登录成功时换成哈希，无需用户重设。 */
 export async function upgradePlaintextPassword(userId: string, stored: string, plain: string) {
   if (isPasswordHash(stored)) return
@@ -1069,7 +1117,7 @@ export type UpdateUserInput = {
 
 export type UpdateUserResult =
   | { ok: true; user: NonNullable<Awaited<ReturnType<typeof getUserById>>> }
-  | { ok: false; error: 'not_found' | 'shared_identity' | 'email_taken' }
+  | { ok: false; error: 'not_found' | 'shared_identity' | 'email_taken' | 'platform_disabled' }
 
 /**
  * 组织管理员更新成员。姓名、邮箱、密码、状态属于账号本身，对所有组织和已接入项目生效，
@@ -1107,10 +1155,12 @@ export async function updateUser(
       next.status !== current.status
     if (identityChanged) {
       if (!canEditIdentity(row, tenantId, actorUserId)) return 'shared_identity' as const
+      if (next.status && row.platformDisabledAt != null) return 'platform_disabled' as const
       if (next.email !== current.email && await emailTaken(tx, next.email, id)) return 'email_taken' as const
       // 改密或停用后，已登录的会话和下游刷新令牌立即失效
       const revokeSessions = !!data.password || (current.status && !next.status)
       if (revokeSessions) await revokeUserRefreshTokens(tx, id)
+      if (next.status !== current.status) await onStatusChange(tx, id, next.status, current.updatedAt)
       await tx.execute({
         // 换邮箱后原有的验证状态不再成立
         sql: `UPDATE "User" SET "emailVerified"=CASE WHEN "email"=? THEN "emailVerified" ELSE NULL END,
@@ -1160,8 +1210,12 @@ export async function removeUserFromTenant(tenantId: string, userId: string) {
 
 /** 完全删除用户（个人注销等） */
 export async function deleteUserAccountGlobally(userId: string) {
-  const db = getDb()
-  await db.execute({ sql: `DELETE FROM "User" WHERE "id" = ?`, args: [userId] })
+  await withWriteTx(async (tx) => {
+    await enqueueLogoutNotices(tx, userId, 'deleted')
+    // 刷新令牌表没有外键，须单独删除
+    await tx.execute({ sql: `DELETE FROM "OAuth2RefreshToken" WHERE "userId" = ?`, args: [userId] })
+    await tx.execute({ sql: `DELETE FROM "User" WHERE "id" = ?`, args: [userId] })
+  })
 }
 
 export async function updateUserSelfProfile(

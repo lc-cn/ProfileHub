@@ -67,6 +67,7 @@ JWKS 响应允许缓存 1 小时，因此先发布新公钥，再切换签名：
 | 谁可以登录 | 默认所有 ProfileHub 用户。设为“仅本组织成员”后，其他用户授权时回跳 `error=access_denied`；成员被移出后，下一次刷新返回 `invalid_grant`。 |
 | 启用 / 停用应用 | 停用后立即停止授权、换令牌和刷新，UserInfo 与自省也不再接受已签发的令牌。重新启用后，未过期的刷新令牌可继续使用。已签发的 JWT 若由下游自行验签，仍有效到过期。 |
 | `permissions` scope | 可选。UserInfo 和自省返回 `permissions`（用户在**本应用**下的权限码）与 `roles`（授予这些权限的角色名）。不写入 ID Token，重新读取 UserInfo 即得到最新值。 |
+| 停用通知地址 | 可选。账号被停用或删除后立即通知应用，见[停用与删除账号的通知](#停用与删除账号的通知)。 |
 | 更换 Secret | 可让旧 Secret 继续有效 24 小时或 7 天，便于不停机切换。Secret 已泄露时选择立即失效。 |
 
 - 用 `(iss, sub)` 作为用户的唯一标识。`sub` 是稳定的 ProfileHub 用户 ID；用户被移出组织后账号保留，`sub` 不变。
@@ -75,6 +76,38 @@ JWKS 响应允许缓存 1 小时，因此先发布新公钥，再切换签名：
 - `OIDC_EXTRA_REDIRECT_URIS`、`OIDC_EXTRA_POST_LOGOUT_REDIRECT_URIS` 中的条目请写成 `client_id|uri`，只对该客户端生效。不带前缀的旧写法对所有客户端生效，接入多个项目时应避免使用。
 - 浏览器内的公开客户端（PKCE）可以跨域访问 Discovery、JWKS、Token、UserInfo 和 Revoke 端点。
 - 同一客户端从同一地址连续认证失败 30 次后，Token 等端点返回 429 和 `Retry-After`，最长 10 分钟。
+
+## 停用与删除账号的通知
+
+账号在 ProfileHub 停用后，不能再登录任何应用：刷新令牌返回 `invalid_grant`，自省返回 `active: false`，UserInfo 拒绝已签发的令牌。应用自己的会话和 API Key 不受 ProfileHub 控制，需要接收通知来处理。
+
+通知遵循 [OIDC Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html)。在接入配置页填写“停用通知地址”，须为 https，且与某个回调 URI 同域名同端口。ProfileHub 向它发送 `POST`，正文为 `application/x-www-form-urlencoded`，只有一个字段 `logout_token`，不跟随跳转，5 秒超时。ProfileHub 不检查域名解析到的地址；自建部署若能访问内网，请在出站网络上限制。
+
+`logout_token` 是 RS256 签名的 JWT，头部 `typ` 为 `logout+jwt`，公钥来自 JWKS：
+
+| 声明 | 含义 |
+| --- | --- |
+| `iss`、`aud` | 与 ID Token 相同；`aud` 是你的 `client_id` |
+| `sub` | 用户 ID。没有 `sid`，表示该用户的全部会话 |
+| `iat`、`exp` | 本次签发和过期时间，有效期 2 分钟，每次重试重新签发 |
+| `jti` | 事件标识，同一事件的所有重试相同 |
+| `toe` | 停用或删除发生的时间（Unix 秒），重试时不变。所有通知都有 |
+| `events` | 必含 `http://schemas.openid.net/event/backchannel-logout`。停用时另含 `https://schemas.openid.net/secevent/risc/event-type/account-disabled`，删除时另含 `https://schemas.openid.net/secevent/risc/event-type/account-purged` |
+
+接收方的处理：
+
+1. 校验签名、`typ`、`iss`、`aud`、`exp` 和 `events`；带 `nonce` 的一律拒绝。遇到未知的 `kid` 时重新读取一次 JWKS。
+2. 结束该 `(iss, sub)` 在 `toe` 及之前建立的会话。停用和删除时，还要暂停该用户本人的长期凭据，例如 API Key。
+3. 处理必须幂等，按 `jti` 去重。如果该用户已有 `iat` 晚于 `toe` 的登录，说明通知晚到，不要再暂停。
+4. 成功返回 200 或 204。没有对应用户时也返回 200。令牌无效返回 400。其他状态都视为失败并重试。
+
+恢复账号不发通知，尚未送达的停用通知会取消。用户重新登录，且 ID Token 的 `iat` 严格大于 `toe` 时，即可解除由停用造成的暂停；ProfileHub 保证恢复后签发的 `iat` 满足这一点。已删除的 `sub` 不会再次出现。
+
+失败后约 10 秒、40 秒各重试一次，之后间隔依次不少于 5 分钟、30 分钟、2 小时、6 小时、12 小时，总时长 72 小时。这些重试由后续请求顺带触发，没有请求时由每日任务补发，所以实际间隔可能更长。请保留有限的会话时长作为兜底。
+
+签名密钥轮换时，旧公钥在 JWKS 中保留到运维移除 `OAUTH_RSA_EXTRA_KEYS` 为止。登出令牌只有 2 分钟有效期，总是用当前密钥签名，不依赖旧公钥。
+
+首次登录时间早于此功能上线的用户，也会通知到所有当时已有的应用，因此应用可能收到从未登录过的 `sub`。
 
 ## 与 lc-cn/AccessHub 联调
 

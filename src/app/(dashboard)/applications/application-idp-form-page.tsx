@@ -113,7 +113,7 @@ export function ApplicationIdpFormPage({ applicationId, issuer, applicationName,
     const found: Errors = {}
     if (!form.name.trim()) found.name = t('ui.required', { field: t('oauth2Clients.colName') })
     if (!form.redirectLines.trim()) found.redirectLines = t('ui.required', { field: t('oauth2Clients.redirectUris') })
-    for (const key of ['logoUrl', 'clientUri', 'policyUri', 'tosUri'] as const) {
+    for (const key of ['backchannelLogoutUri', 'logoUrl', 'clientUri', 'policyUri', 'tosUri'] as const) {
       if (form[key].trim() && !/^https?:\/\/[^\s/]+/i.test(form[key].trim())) found[key] = t('ui.invalidUrl')
     }
     for (const [key, [min, max]] of Object.entries(ttlRanges) as [keyof typeof ttlRanges, readonly [number, number]][]) {
@@ -143,6 +143,7 @@ export function ApplicationIdpFormPage({ applicationId, issuer, applicationName,
       regenerateSecret: form.regenerateSecret,
       secretGraceHours: form.secretGraceHours,
       accessPolicy: form.accessPolicy,
+      backchannelLogoutUri: form.backchannelLogoutUri.trim() || null,
       logoUrl: form.logoUrl.trim() || null,
       clientUri: form.clientUri.trim() || null,
       policyUri: form.policyUri.trim() || null,
@@ -267,6 +268,7 @@ export function ApplicationIdpFormPage({ applicationId, issuer, applicationName,
                   <Textarea {...control} rows={3} className="font-mono text-[0.8125rem]" placeholder="https://app.example.com/" value={form.postLogoutLines} onChange={(e) => patch({ postLogoutLines: e.target.value })} />
                 )}
               </Field>
+              {url('backchannelLogoutUri', t('oauth2Clients.backchannelLogoutUri'), t('oauth2Clients.hintBackchannelLogout'))}
             </Section>
 
             <Section {...sections[2]} title={sections[2].label}>

@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS "User" (
     "isPlatformAdmin" BOOLEAN NOT NULL DEFAULT false,
     "credentialVersion" INTEGER NOT NULL DEFAULT 0,
     "managedByTenantId" TEXT,
+    "platformDisabledAt" DATETIME,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -160,6 +161,7 @@ CREATE TABLE IF NOT EXISTS "OAuth2Client" (
     "refreshTokenTtlDays" INTEGER NOT NULL DEFAULT 30,
     "authorizationCodeTtlMinutes" INTEGER NOT NULL DEFAULT 10,
     "accessPolicy" TEXT NOT NULL DEFAULT 'anyone',
+    "backchannelLogoutUri" TEXT,
     "previousClientSecretHash" TEXT,
     "previousClientSecretExpiresAt" TEXT,
     "createdAt" TEXT NOT NULL DEFAULT (datetime('now')),
@@ -356,3 +358,25 @@ CREATE INDEX IF NOT EXISTS "EmailToken_expiresAt_idx" ON "EmailToken"("expiresAt
 
 -- 邮箱按不区分大小写查找
 CREATE INDEX IF NOT EXISTS "User_email_lower_idx" ON "User"(LOWER("email"));
+
+-- 用户登录过哪些应用；只有这些应用会收到通知
+CREATE TABLE IF NOT EXISTS "OAuth2Grant" (
+    "userId" TEXT NOT NULL,
+    "clientId" TEXT NOT NULL,
+    PRIMARY KEY ("userId", "clientId"),
+    CONSTRAINT "OAuth2Grant_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- 待送达的通知；送达或放弃后删除。账号删除后仍须保留，因此没有外键
+CREATE TABLE IF NOT EXISTS "LogoutNotice" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "clientId" TEXT NOT NULL,
+    "sub" TEXT NOT NULL,
+    "reason" TEXT NOT NULL,
+    "toe" INTEGER NOT NULL,
+    "attempts" INTEGER NOT NULL DEFAULT 0,
+    "nextAttemptAt" INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS "LogoutNotice_nextAttemptAt_idx" ON "LogoutNotice"("nextAttemptAt");
+CREATE INDEX IF NOT EXISTS "LogoutNotice_sub_idx" ON "LogoutNotice"("sub");

@@ -376,6 +376,8 @@ export const en: Messages = {
     redirectUris: 'Sign-in redirect URIs',
     hintRedirect: 'Must match redirect_uri exactly at authorize time; one per line.',
     postLogoutUris: 'Post-logout redirect URIs',
+    backchannelLogoutUri: 'Back-channel logout URI',
+    hintBackchannelLogout: 'Optional. ProfileHub notifies this address as soon as an account is disabled or deleted, so the app can end its sessions. Must use https and the same host as one of the redirect URIs.',
     hintPostLogout: "Allowed return URLs after sign-out, one per line. Leave empty to finish sign-out on ProfileHub.",
     grantRefresh: "Allow access-token refresh",
     hintGrantRefresh: 'When off, no refresh tokens are issued and offline_access cannot be requested.',

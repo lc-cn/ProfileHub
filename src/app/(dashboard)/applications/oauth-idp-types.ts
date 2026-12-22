@@ -8,6 +8,7 @@ export type OAuth2ClientFormState = {
   clientId: string
   redirectLines: string
   postLogoutLines: string
+  backchannelLogoutUri: string
   scopeProfile: boolean
   scopeEmail: boolean
   scopeOffline: boolean
@@ -34,6 +35,7 @@ export function defaultFormState(): OAuth2ClientFormState {
     clientId: '',
     redirectLines: 'http://localhost:5173/oauth/callback',
     postLogoutLines: '',
+    backchannelLogoutUri: '',
     scopeProfile: true,
     scopeEmail: true,
     scopeOffline: true,
@@ -73,6 +75,7 @@ export function formStateFromDto(row: OAuth2ClientDto): OAuth2ClientFormState {
     clientId: row.clientId,
     redirectLines: redirects.join('\n'),
     postLogoutLines: postLogout.join('\n'),
+    backchannelLogoutUri: row.backchannelLogoutUri ?? '',
     scopeProfile: s.has('profile'),
     scopeEmail: s.has('email'),
     scopeOffline: s.has('offline_access'),
