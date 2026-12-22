@@ -286,7 +286,7 @@ export default async function OAuth2DocsPage() {
           <H3 id="flow-consent-callback">4.4 同意页与回调校验</H3>
           <ul className="list-disc space-y-2 pl-5">
             <li>
-              已登录且通过 MFA 后，用户进入 <strong className="text-foreground">授权同意页</strong> <Code>/oauth/consent</Code>（查询串与授权请求一致）；同意后，用户浏览器携带 <Code>code</Code> 重定向至登记的 <Code>redirect_uri</Code>。
+              已登录且通过 MFA 后，用户进入 <strong className="text-foreground">授权同意页</strong> <Code>/oauth/consent</Code>（查询串与授权请求一致）；以前同意过同样信息的用户会跳过这一页，需要用户重新选择账号时请带 <Code>prompt=select_account</Code>；同意后，用户浏览器携带 <Code>code</Code> 重定向至登记的 <Code>redirect_uri</Code>。
             </li>
             <li>
               贵方回调处理中应校验：<Code>state</Code> 与发起授权时一致；<Code>code</Code> 仅使用一次；随后在后端用 <Code>code</Code> 换 token，勿在纯前端暴露 <Code>client_secret</Code>。

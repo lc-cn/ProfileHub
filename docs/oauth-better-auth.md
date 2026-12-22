@@ -205,8 +205,9 @@ export const auth = betterAuth({
 - 授权端点先校验请求再引导登录。回调地址未登记、Client ID 不存在或参数不完整时，**不会跳转到请求里的地址**：浏览器进入 `/oauth/problem` 说明页，其他调用方得到 JSON 400。说明页只对能查看该应用接入参数的人显示已登记的地址和不同之处，改好后可从该页继续登录。
 - 带 `prompt=create` 时直接打开注册页，邮箱验证或 GitHub 注册完成后回到原来的授权请求；注册没有开放时按普通登录处理。只有 Discovery 的 `prompt_values_supported` 含 `create` 时才应显示注册入口。邮件链接 30 分钟内有效，下游保存 `state` 的时间应更长。
 - 当前账号不在允许登录的范围内时，先在同意页说明原因并允许换账号；用户取消后才以 `error=access_denied` 回跳。
-- 支持交互式 consent。prompt=none 返回 consent_required；非 query response_mode 明确拒绝。
-- 同一浏览器可以同时登录多个 ProfileHub 账号。授权时用户在同意页确认或更换账号，`max_age`、`prompt=login` 按所选账号各自的登录时间判断。带 `prompt=select_account` 时，即使只登录了一个账号也会提供“使用其他账号”。下游不需要改动，但**不能假定同一浏览器两次授权得到相同的 `sub`**，绑定、重新验证身份时都要核对。
+- 用户同意后会记住应用和同意过的信息，再次登录同一应用时不经同意页，直接带着授权码回到应用。以下情况仍会询问：请求了没同意过的 scope；带 `prompt` 或 `max_age`；`login_hint` 指的不是当前账号；浏览器里登录了多个账号；当前账号不能登录该应用；公开客户端。用户可以在“我的账号 → 已授权应用”撤销，撤销会同时使该应用持有的 Refresh Token 和未兑换的授权码失效，已签发的 Access Token 仍可用到过期。应用提供“换个账号登录”时应带 `prompt=select_account`，否则可能直接回到原来的账号。
+- prompt=none 始终返回 consent_required；非 query response_mode 明确拒绝。
+- 同一浏览器可以同时登录多个 ProfileHub 账号。登录了多个账号时，每次授权都由用户在同意页确认或更换账号，`max_age`、`prompt=login` 按所选账号各自的登录时间判断。带 `prompt=select_account` 时，即使只登录了一个账号也会提供“使用其他账号”。下游不需要改动，但**不能假定同一浏览器两次授权得到相同的 `sub`**，绑定、重新验证身份时都要核对。
 - 要求重新验证时，ProfileHub 先列出这个浏览器里已登录的账号，用户选一个，再只验证这个账号（通行密钥、密码、GitHub；开启两步验证的账号用通行密钥、动态码或备份码），不用重新填邮箱。带 `max_age` 时，时限内验证过的账号选中后直接通过；带 `prompt=login` 时每次都要验证。可带 `login_hint=<sub>`，让对应的账号排在最前并标明应用正在使用；它登录着但不是当前账号时，会先让用户选一次。`login_hint` 只影响显示，下游仍须核对 `sub`。
 - 敏感操作前可要求用户重新登录：授权请求带 `prompt=login`，或用 `max_age=<秒>` 限制登录时长。ID Token 的 `auth_time` 是用户完成登录（含两步验证）或上述重新验证的 Unix 时间。**请求参数会经过用户的浏览器，可能被改动，下游必须自行校验**：ID Token 签名、`nonce`、`sub` 与当前用户一致，并且 `auth_time` 不早于发起请求的时间（或在 `max_age` 之内）；缺少 `auth_time` 时视为未通过。刷新令牌得到的 ID Token 不含 `auth_time`，不能用来证明重新登录。`auth_time` 只表示用户刚完成过登录，方式可能是密码、Passkey 或 GitHub，不代表重新输入过密码。
 
@@ -216,7 +217,7 @@ export const auth = betterAuth({
 
 测试使用 Node 24 的模块解析钩子及实验性模块 mock。`pnpm test` 包含 OAuth 测试及原有测试。
 
-这不是完整 OAuth Provider 产品对等实现。尚未实现 client_credentials、动态客户端注册、resource audience、private_key_jwt、自动同意持久化，以及 JWT 即时吊销。已完成下述生产 HTTP 链路验收；浏览器目前仅确认登录入口渲染，尚未完成完整浏览器点击式 E2E。本地及生产冒烟测试不等于 OIDC 认证或远程 Turso 并发压力验收。
+这不是完整 OAuth Provider 产品对等实现。尚未实现 client_credentials、动态客户端注册、resource audience、private_key_jwt，以及 JWT 即时吊销。已完成下述生产 HTTP 链路验收；浏览器目前仅确认登录入口渲染，尚未完成完整浏览器点击式 E2E。本地及生产冒烟测试不等于 OIDC 认证或远程 Turso 并发压力验收。
 
 ## 生产部署记录（2026-09-17）
 

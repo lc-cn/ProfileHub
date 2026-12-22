@@ -45,6 +45,7 @@ const accessRoute = await import('../src/app/api/users/[id]/access/route.ts')
 const tenants = await import('../src/app/api/tenants/route.ts')
 const applications = await import('../src/app/api/applications/route.ts')
 const application = await import('../src/app/api/applications/[id]/route.ts')
+const connectedApps = await import('../src/app/api/profile/applications/route.ts')
 const oauth = await import('../src/app/api/applications/[id]/oauth/route.ts')
 const systemConfig = await import('../src/app/api/system-config/route.ts')
 const ownerLifecycle = await import('../src/app/api/tenants/[tenantId]/lifecycle/route.ts')
@@ -457,7 +458,7 @@ test('deployment upgrades old, partly migrated and empty databases, and can be r
     .replace(/CREATE[^;]+"Role_(applicationId_code_key|applicationId_default_key|tenantId_idx)"[^;]+;/g, '')
     .replace(/CREATE TABLE IF NOT EXISTS "UserRole" \([^;]+;/, (table) => table.replace(/^ +"expiresAt".*\n/m, ''))
     .replace(/CREATE[^;]+"UserRole_expiresAt_idx"[^;]+;/, '')
-    .replace(/CREATE TABLE IF NOT EXISTS "(EmailToken|OAuth2Grant|LogoutNotice)"[\s\S]*?\n\);|CREATE INDEX IF NOT EXISTS "(EmailToken|LogoutNotice)_.*/g, '')
+    .replace(/CREATE TABLE IF NOT EXISTS "(EmailToken|OAuth2Grant|OAuth2Consent|LogoutNotice)"[\s\S]*?\n\);|CREATE INDEX IF NOT EXISTS "(EmailToken|LogoutNotice)_.*/g, '')
   const columns = async (client: Client) => (await client.execute(`SELECT t.name AS t, c.name AS c FROM sqlite_master t, pragma_table_info(t.name) c
     WHERE t.type = 'table' AND t.name NOT IN ('SchemaMigration','sqlite_sequence') ORDER BY 1, 2`)).rows.map((r) => `${r.t}.${r.c}`)
   const count = async (client: Client, table: string) => Number((await client.execute(`SELECT COUNT(*) AS n FROM "${table}"`)).rows[0].n)
@@ -478,7 +479,7 @@ test('deployment upgrades old, partly migrated and empty databases, and can be r
     assert.equal((await old.execute('SELECT "accessPolicy" FROM "OAuth2Client"')).rows[0].accessPolicy, 'anyone')
     assert.deepEqual([await count(old, 'Permission'), await count(old, 'RolePermission'), await count(old, 'UserRole')], [22, 22, 1])
     await deployDatabase(old, () => {})
-    assert.deepEqual([await count(old, 'SchemaMigration'), await count(old, 'Application'), await count(old, 'Permission')], [9, 2, 22])
+    assert.deepEqual([await count(old, 'SchemaMigration'), await count(old, 'Application'), await count(old, 'Permission')], [10, 2, 22])
     // 升级前登录过哪些应用没有记录，按全部登录过处理
     assert.equal(await count(old, 'OAuth2Grant'), 1)
   })
@@ -515,11 +516,11 @@ test('applications can require a fresh sign-in and verify when it happened', asy
   assert.equal((await authorizeWith({ max_age: '-1' })).searchParams.get('error'), 'invalid_request')
   assert.equal((await authorizeWith({ prompt: 'select_account' })).pathname, '/oauth/consent')
 
-  // 同意页显示的账号与当前账号不同（例如在其他标签页换了账号）时不授权，回到授权端点重新确认
+  // 同意页显示的账号与当前账号不同（例如在其他标签页换了账号）时不授权，回到同意页重新确认
   withAuthTime(now)
   for (const account of ['alice', '']) {
     const again = new URL((await approve(p, { account })).headers.get('location')!)
-    assert.deepEqual([again.origin, again.pathname, again.searchParams.has('code'), again.searchParams.get('client_id')], [issuer, '/oauth/authorize', false, p.clientId])
+    assert.deepEqual([again.origin, again.pathname, again.searchParams.has('code'), again.searchParams.get('client_id')], [issuer, '/oauth/consent', false, p.clientId])
   }
 
   // 重新登录后带着本站写入的时间回来，不再重复要求；同意时再次检查
@@ -1253,4 +1254,105 @@ test('the sign-in page names an application only for a fully valid request', asy
     `https://evil.example.test${path()}`, path({}, '/profile')]) {
     assert.equal(await loginApplication(callback), null, String(callback))
   }
+})
+
+test('an app the user approved before is entered directly, and everything uncertain is asked again', async () => {
+  const { signInOnResponse } = await import('../src/lib/browser-accounts.ts')
+  const p = await createProject('remember')
+  const now = Math.floor(Date.now() / 1000)
+  const signIn = async (sub: string, cookie = '') => {
+    const res = NextResponse.json({})
+    await signInOnResponse(new NextRequest(issuer, { headers: { cookie } }), res, { sub, credentialVersion: 0, authTime: now - 60, currentTenantId: null })
+    as(sub, null, { authTime: now - 60 })
+    return res.cookies.getAll().map((c) => `${c.name}=${c.value}`).join('; ')
+  }
+  const visit = async (cookie: string, extra: Record<string, string> = {}) => {
+    const res = await authorize(new NextRequest(`${issuer}/oauth/authorize?${new URLSearchParams({ ...authorizeParams(p), ...extra })}`, { headers: { cookie } }))
+    return new URL(res.headers.get('location')!)
+  }
+  const asked = async (cookie: string, extra: Record<string, string> = {}) => {
+    const { pathname, searchParams } = await visit(cookie, extra)
+    assert.ok(['/oauth/consent', '/login'].includes(pathname) && !searchParams.has('code'), `${pathname} ${JSON.stringify(extra)}`)
+  }
+
+  const bob = await signIn('bob')
+  // 迁移 013 补写的登录记录不是同意
+  await q('INSERT OR IGNORE INTO "OAuth2Grant" ("userId","clientId") VALUES (?,?)', ['bob', p.clientId])
+  await asked(bob)
+  await approve(p, { scope: 'openid email' })
+  await asked(bob) // 比同意过的多
+  const direct = await visit(bob, { scope: 'email openid', nonce: 'n1' })
+  assert.deepEqual([direct.origin + direct.pathname, direct.searchParams.get('state'), direct.searchParams.get('iss')], [redirectUri, 's', issuer])
+  const claims = decodeJwt((await (await exchange(p, direct.searchParams.get('code')!)).json()).id_token)
+  assert.deepEqual([claims.sub, claims.nonce, claims.auth_time], ['bob', 'n1', now - 60])
+
+  await approve(p)
+  assert.ok((await visit(bob)).searchParams.has('code'))
+  assert.ok((await visit(bob, { login_hint: 'bob@example.test' })).searchParams.has('code'))
+  const mustAsk: Record<string, string>[] = [{ prompt: 'consent' }, { prompt: 'select_account' }, { prompt: 'login' }, { prompt: '' },
+    { max_age: '3600' }, { prompt: 'login', login_after: String(now - 120) }, { login_hint: 'alice' }]
+  for (const extra of mustAsk) await asked(bob, extra)
+  assert.equal((await visit(bob, { prompt: 'none' })).searchParams.get('error'), 'consent_required')
+  const wrong = await authorize(new NextRequest(`${issuer}/oauth/authorize?${new URLSearchParams({ ...authorizeParams(p), redirect_uri: 'https://evil.example.test/' })}`, { headers: { cookie: bob } }))
+  assert.deepEqual([wrong.status, wrong.headers.get('location')], [400, null])
+
+  // 没有账号列表可核对、两步验证未完成、登录了两个账号，都要询问
+  await asked('')
+  as('bob', null, { mfaPending: true })
+  assert.equal((await visit(bob)).pathname, '/mfa')
+  const both = await signIn('bob', await signIn('alice'))
+  await asked(both)
+  // 别人的同意不算
+  await asked(await signIn('alice'))
+
+  await signIn('bob')
+  await q(`UPDATE "OAuth2Client" SET "accessPolicy" = 'tenant_members' WHERE "clientId" = ?`, [p.clientId])
+  await asked(bob)
+  await q(`UPDATE "OAuth2Client" SET "accessPolicy" = 'anyone', "clientSecretHash" = NULL WHERE "clientId" = ?`, [p.clientId])
+  await asked(bob) // 公开客户端
+})
+
+test('authorized apps can be listed and revoked by their owner only', async () => {
+  const p = await createProject('revoke')
+  const tokens = await login(p, 'bob')
+  const others = await login(p, 'carol')
+  const csrfToken = 'csrf'
+  const cookie = `authjs.csrf-token=${csrfToken}|${createHash('sha256').update(csrfToken + process.env.NEXTAUTH_SECRET).digest('hex')}`
+  const revoke = (body: object, headers = { cookie }) => connectedApps.DELETE(json('DELETE', body, headers))
+  const list = async () => (await (await connectedApps.GET()).json()).applications as { clientId: string; name: string; scopes: string[] }[]
+
+  as('alice')
+  assert.deepEqual(await list(), [])
+  assert.equal((await revoke({ clientId: p.clientId, csrfToken })).status, 404)
+  as('bob')
+  const [app] = await list()
+  assert.deepEqual([app.clientId, app.name, app.scopes.sort()], [p.clientId, 'Shop', ['email', 'offline_access', 'openid', 'permissions']])
+  assert.equal((await revoke({ clientId: p.clientId })).status, 400)
+  const pending = new URL((await approve(p)).headers.get('location')!).searchParams.get('code')!
+  assert.equal((await revoke({ clientId: p.clientId, csrfToken })).status, 200)
+  assert.deepEqual(await list(), [])
+  assert.equal((await exchange(p, pending)).status, 400)
+  assert.equal((await refresh(p, tokens.refresh_token)).status, 400)
+  assert.equal((await refresh(p, others.refresh_token)).status, 200)
+  assert.ok(await one('SELECT 1 FROM "OAuth2Grant" WHERE "userId" = ? AND "clientId" = ?', ['bob', p.clientId]), '停用账号时仍要通知')
+  assert.equal(Number((await one(`SELECT COUNT(*) AS n FROM "SecurityAuditEvent" WHERE "kind" = 'app_consent_revoked' AND "userId" = 'bob'`)).n), 1)
+  assert.equal((await revoke({ clientId: p.clientId, csrfToken })).status, 404)
+
+  // 兑换途中撤销：不留下刷新令牌
+  const code = new URL((await approve(p)).headers.get('location')!).searchParams.get('code')!
+  await q('DELETE FROM "OAuth2Consent" WHERE "userId" = ?', ['bob'])
+  const late = await exchange(p, code)
+  assert.deepEqual([late.status, (await late.json()).error], [400, 'invalid_grant'])
+  assert.deepEqual(await list(), [])
+  // 有同意记录之前就登录过的应用，也能看到和撤销
+  const old = await login(p, 'bob')
+  await q('DELETE FROM "OAuth2Consent" WHERE "userId" = ?', ['bob'])
+  assert.deepEqual((await list()).map((a) => [a.clientId, a.scopes.length]), [[p.clientId, 4]])
+  assert.equal((await revoke({ clientId: p.clientId, csrfToken })).status, 200)
+  assert.equal((await refresh(p, old.refresh_token)).status, 400)
+  assert.deepEqual(await list(), [])
+
+  as('alice', p.tenantId)
+  assert.equal((await application.DELETE(json('DELETE'), ctx(p.appId))).status, 200)
+  assert.equal(Number((await one('SELECT COUNT(*) AS n FROM "OAuth2Consent"')).n), 0)
 })

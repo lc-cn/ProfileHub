@@ -7,6 +7,7 @@ import { Field, PasswordInput } from '@/components/common/field'
 import { FormAlert, FormDialog } from '@/components/common/form-dialog'
 import { ListSkeleton, LoadFailed } from '@/components/common/states'
 import { PageShell, PageHeader } from '@/components/layout/page-shell'
+import { ConnectedAppsCard } from '@/components/profile/connected-apps-card'
 import { ReauthNotice } from '@/components/profile/identity-notice'
 import { ProfileSecurityCard } from '@/components/profile/profile-security-card'
 import { Badge } from '@/components/ui/badge'
@@ -20,7 +21,7 @@ import { useToast } from '@/hooks/use-toast'
 import { useI18n } from '@/i18n/context'
 import { requestJson } from '@/lib/request-json'
 
-const PROFILE_TABS = ['general', 'password', 'security', 'danger'] as const
+const PROFILE_TABS = ['general', 'password', 'security', 'apps', 'danger'] as const
 export type ProfileTab = (typeof PROFILE_TABS)[number]
 
 type ProfileUser = {
@@ -37,6 +38,7 @@ const tabLabels: Record<ProfileTab, string> = {
   general: 'profile.tabGeneral',
   password: 'profile.tabPassword',
   security: 'profile.tabSecurity',
+  apps: 'connectedApps.title',
   danger: 'profile.tabDanger',
 }
 
@@ -61,7 +63,7 @@ export function ProfilePageClient({ initialTab = 'general' }: { initialTab?: Pro
         <Card><CardContent className="pt-5"><ListSkeleton rows={4} /></CardContent></Card>
       ) : (
         <Tabs value={tab} onValueChange={(value) => setTab(value as ProfileTab)}>
-          <TabsList aria-label={t('profile.title')} className="grid w-full grid-cols-2 sm:inline-flex sm:w-auto">
+          <TabsList aria-label={t('profile.title')} className="grid w-full grid-cols-2 max-sm:*:last:col-span-2 sm:inline-flex sm:w-auto">
             {PROFILE_TABS.map((value) => <TabsTrigger key={value} value={value}>{t(tabLabels[value])}</TabsTrigger>)}
           </TabsList>
           {/* 保留未显示的标签，切换时不丢正在填写的内容 */}
@@ -73,6 +75,9 @@ export function ProfilePageClient({ initialTab = 'general' }: { initialTab?: Pro
           </TabsContent>
           <TabsContent value="security" forceMount className="data-[state=inactive]:hidden">
             <ProfileSecurityCard />
+          </TabsContent>
+          <TabsContent value="apps">
+            <ConnectedAppsCard />
           </TabsContent>
           <TabsContent value="danger">
             <DeleteAccount user={user} recentSignIn={data.recentSignIn} />

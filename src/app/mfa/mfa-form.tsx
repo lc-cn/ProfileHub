@@ -47,7 +47,8 @@ export function MfaForm({ application }: { application: LoginApplication | null 
 
   async function verify(body: object) {
     await requestJson('/api/auth/mfa/verify', { method: 'POST', body })
-    router.replace(localCallbackUrl(searchParams.get('callbackUrl'), window.location.origin))
+    // 整页跳转：授权端点可能直接转到应用的域名
+    window.location.replace(localCallbackUrl(searchParams.get('callbackUrl'), window.location.origin))
   }
 
   const verifyPasskey = () =>

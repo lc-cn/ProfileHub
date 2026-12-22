@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { randomBytes } from 'node:crypto'
 import { getOAuthIssuer } from '@/lib/oauth2/issuer'
 import { readOAuthForm } from '@/lib/oauth2/request'
 import { getServerAuthSession } from '@/lib/session'
-import { clampAuthorizationCodeTtlMinutes, insertAuthorizationCode } from '@/lib/oauth2/store'
 import { tokenIssuanceDenied } from '@/lib/oauth2/client-access'
+import { rememberConsent } from '@/lib/oauth2/consent'
+import { redirectWithCode } from '@/lib/oauth2/issue-code'
 import { reauthLoginUrl, reauthRequired } from '@/lib/oauth2/reauth'
 import { authorizeFailure, oauthErrRedirect, validateAuthorizeSearchParams } from '@/lib/oauth2/validate-authorize'
 
@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
   const validated = await validateAuthorizeSearchParams(sp)
   if (!validated.ok) return authorizeFailure(req, sp, validated)
 
-  const { client, redirectUri, scope, state, codeChallenge, codeChallengeMethod, nonce, reauth } = validated.data
+  const { client, redirectUri, scope, state, reauth } = validated.data
 
   const session = await getServerAuthSession()
   // 同意页打开期间会话可能已失效：回到授权端点，由它引导登录或两步验证，再重新确认
@@ -58,9 +58,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'invalid_request', error_description: '无效 action' }, { status: 400 })
   }
 
-  // 同意页打开后，可能在其他标签页换了账号：只为页面上显示的那个账号授权，否则重新确认
+  // 同意页打开后，可能在其他标签页换了账号：只为页面上显示的那个账号授权，否则重新确认。
+  // 直接回同意页，不经授权端点：那里会放行以前同意过的账号，用户就没机会看到账号变了
   if (body.get('account') !== session.user.id) {
-    return NextResponse.redirect(new URL(`/oauth/authorize?${sp}`, getOAuthIssuer()), 303)
+    return NextResponse.redirect(new URL(`/oauth/consent?${sp}`, getOAuthIssuer()), 303)
   }
 
   if (reauthRequired(reauth, session.authTime)) {
@@ -70,25 +71,6 @@ export async function POST(req: NextRequest) {
   const denied = await tokenIssuanceDenied(client, session.user.id)
   if (denied) return oauthErrRedirect(redirectUri, 'access_denied', denied, state)
 
-  const code = randomBytes(32).toString('base64url')
-  const mins = clampAuthorizationCodeTtlMinutes(client)
-  const exp = new Date(Date.now() + mins * 60 * 1000).toISOString()
-  await insertAuthorizationCode({
-    code,
-    clientId: client.clientId,
-    userId: session.user.id as string,
-    redirectUri,
-    scope,
-    expiresAtIso: exp,
-    codeChallenge,
-    codeChallengeMethod,
-    nonce,
-    authTime: session.authTime ?? null,
-  })
-
-  const ok = new URL(redirectUri)
-  ok.searchParams.set('code', code)
-  if (state) ok.searchParams.set('state', state)
-  ok.searchParams.set('iss', getOAuthIssuer())
-  return NextResponse.redirect(ok, 303)
+  await rememberConsent(session.user.id, client.clientId, scope)
+  return redirectWithCode(validated.data, session.user.id, session.authTime ?? null)
 }

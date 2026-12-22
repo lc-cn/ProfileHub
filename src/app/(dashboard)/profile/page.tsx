@@ -1,6 +1,6 @@
 import { ProfilePageClient, type ProfileTab } from './profile-page-client'
 
-const PROFILE_TABS: readonly ProfileTab[] = ['general', 'password', 'security', 'danger']
+const PROFILE_TABS: readonly ProfileTab[] = ['general', 'password', 'security', 'apps', 'danger']
 
 export default async function ProfilePage({
   searchParams,

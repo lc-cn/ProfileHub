@@ -254,7 +254,7 @@ export async function consumeAuthorizationCode(code: string, binding: {
 }
 
 /** 按 clientId 关联且没有外键的表，删除客户端时须一并清理 */
-export const OAUTH_CLIENT_TABLES = ['OAuth2RefreshToken', 'OAuth2AuthorizationCode', 'OAuth2Grant', 'LogoutNotice']
+export const OAUTH_CLIENT_TABLES = ['OAuth2RefreshToken', 'OAuth2AuthorizationCode', 'OAuth2Grant', 'OAuth2Consent', 'LogoutNotice']
 
 /** 记录用户登录过的应用，停用账号时据此通知 */
 export async function recordGrant(userId: string, clientId: string): Promise<void> {
@@ -271,22 +271,27 @@ export function newRefreshTokenPlain(): string {
   return randomBytes(48).toString('base64url')
 }
 
+/** 兑换授权码时写入刷新令牌。用户须仍同意其中每一项，否则不写入并返回 false：撤销可能与兑换同时发生 */
 export async function insertRefreshTokenRow(params: {
   plainToken: string
   clientId: string
   userId: string
   scope: string
   expiresAtIso: string
-}) {
+}): Promise<boolean> {
   const db = getDb()
   const id = newId()
+  const scopes = [...new Set(params.scope.split(/\s+/).filter(Boolean))]
   const tokenHash = hashOpaqueToken(params.plainToken)
-  await db.execute({
+  const inserted = await db.execute({
     sql: `INSERT INTO "OAuth2RefreshToken" ("id","tokenHash","clientId","userId","scope","expiresAt")
-          VALUES (?,?,?,?,?,?)`,
-    args: [id, tokenHash, params.clientId, params.userId, params.scope, params.expiresAtIso],
+          SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM "OAuth2Consent"
+            WHERE "userId" = ? AND "clientId" = ? AND "scope" IN (${scopes.map(() => '?').join(',')})) = ?`,
+    args: [id, tokenHash, params.clientId, params.userId, params.scope, params.expiresAtIso,
+      params.userId, params.clientId, ...scopes, scopes.length],
   })
   await pruneExpired('OAuth2RefreshToken')
+  return inserted.rowsAffected > 0
 }
 
 export type ActiveRefreshRow = {
