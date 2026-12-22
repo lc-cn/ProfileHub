@@ -5,7 +5,7 @@ import { CONSOLE_APPLICATION_CODE } from '@/lib/console-bootstrap'
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
 import { applicationBody, parseJsonBody } from '@/lib/request-schemas'
-import { requireTenantId } from '@/lib/tenant-server'
+import { requireTenantId, requireUserId } from '@/lib/tenant-server'
 
 /** 控制台权限的作用范围依赖该应用，改编码或删除会让其他应用的同名权限码获得控制台权限。 */
 function consoleAppForbidden() {
@@ -61,10 +61,12 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     if (tenantRes instanceof Response) return tenantRes
     const rbac = await guardTenantRbac(session, tenantRes, PermissionCodes.APPLICATION_DELETE, request)
     if (rbac) return rbac
+    const actor = requireUserId(session)
+    if (actor instanceof Response) return actor
     const { id } = await params
     const current = await getApplicationById(id, tenantRes)
     if (current?.code === CONSOLE_APPLICATION_CODE) return consoleAppForbidden()
-    await deleteApplication(id, tenantRes)
+    await deleteApplication(id, tenantRes, { userId: actor })
     return NextResponse.json({ message: '删除成功' })
   } catch (error) {
     return NextResponse.json({ error: '删除应用失败' }, { status: 500 })

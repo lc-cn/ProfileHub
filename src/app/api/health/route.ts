@@ -24,6 +24,7 @@ export async function GET() {
       'SELECT "authTime" FROM "OAuth2AuthorizationCode" LIMIT 1',
       'SELECT 1 FROM "EmailToken" LIMIT 1',
       'SELECT 1 FROM "LogoutNotice" LIMIT 1',
+      'SELECT "applicationId" FROM "Role" LIMIT 1',
     ])),
     check(async () => { getOAuthIssuer(); await oauthSigningAlgsSupported() }),
     // 缺少 pepper 时登录限流会放行，必须在部署检查中暴露出来

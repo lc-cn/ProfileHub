@@ -9,7 +9,7 @@ import {
 import { getApplicationById } from '@/lib/data-access'
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
-import { requireTenantId } from '@/lib/tenant-server'
+import { requireTenantId, requireUserId } from '@/lib/tenant-server'
 import { OAuthClientInputError } from '@/lib/oauth2/client-uris'
 import { insertSecurityAudit } from '@/lib/security-data-access'
 import type { AppSession } from '@/types/session'
@@ -149,7 +149,9 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     const { id } = await params
     const app = await getApplicationById(id, tenantRes)
     if (!app) return NextResponse.json({ error: '应用不存在' }, { status: 404 })
-    const ok = await deleteOAuth2ClientAdmin(id)
+    const actor = requireUserId(session)
+    if (actor instanceof Response) return actor
+    const ok = await deleteOAuth2ClientAdmin(id, actor)
     if (!ok) return NextResponse.json({ error: '应用不存在' }, { status: 404 })
     await audit(session, 'oauth_client_deleted', id, {})
     return NextResponse.json({ ok: true })

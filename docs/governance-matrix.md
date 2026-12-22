@@ -27,30 +27,31 @@
 | Route | Method | Governance | Permission | 备注 |
 |-------|--------|------------|------------|------|
 | `/api/users` | GET | — | `user:read` | |
-| `/api/users` | POST | owner / admin | `user:create` | |
+| `/api/users` | POST | owner / admin | `user:create` | 分配控制台角色时仅 owner |
 | `/api/users/[id]` | GET | — | `user:read` | |
-| `/api/users/[id]` | PUT | owner / admin | `user:update` | 含 `tenantRole`（admin↔member）时亦须满足治理规则；姓名、邮箱、密码、状态仅在账号由本组织创建、从未接受邀请或被移出组织、且不是 owner / 平台管理员时可改，其余账号仅本人可改（`GET /api/users` 以 `identityEditable` 标出），否则 403 `code: forbidden_shared_identity` |
+| `/api/users/[id]` | PUT | owner / admin | `user:update` | 含 `tenantRole`（admin↔member）时亦须满足治理规则；姓名、邮箱、密码、状态仅在账号由本组织创建、从未接受邀请或被移出组织、且不是 owner / 平台管理员时可改，其余账号仅本人可改（`GET /api/users` 以 `identityEditable` 标出），否则 403 `code: forbidden_shared_identity`；对方持有控制台角色或有待确认的组织移交时只有 owner 可改，否则 403 `code: forbidden_console_identity` |
 | `/api/users/[id]` | DELETE | owner / admin；不可删 owner | `user:delete` | |
 | `/api/roles` | GET | — | `role:read` | |
-| `/api/roles` | POST | — | `role:create` | |
+| `/api/roles` | POST | 控制台角色仅 owner | `role:create` | 必须指定 `applicationId` 和 `code` |
 | `/api/roles/[id]` | GET | — | `role:read` | |
-| `/api/roles/[id]` | PUT | — | `role:update` | |
-| `/api/roles/[id]` | DELETE | — | `role:delete` | |
+| `/api/roles/[id]` | PUT | 控制台角色仅 owner | `role:update` | 应用和编码创建后固定 |
+| `/api/roles/[id]` | DELETE | 控制台角色仅 owner | `role:delete` | 内置管理员角色不能删除 |
+| `/api/role-changes` | GET | — | `role:read` | 授权记录，可按 `applicationId` 筛选 |
 | `/api/permissions` | GET | — | `perm:read` | |
-| `/api/permissions` | POST | — | `perm:create` | |
+| `/api/permissions` | POST | 控制台应用只读 | `perm:create` | |
 | `/api/permissions/[id]` | GET | — | `perm:read` | |
-| `/api/permissions/[id]` | PUT | — | `perm:update` | |
-| `/api/permissions/[id]` | DELETE | — | `perm:delete` | |
+| `/api/permissions/[id]` | PUT | 控制台应用只读 | `perm:update` | |
+| `/api/permissions/[id]` | DELETE | 控制台应用只读 | `perm:delete` | |
 | `/api/applications` | GET | — | `application:read` | |
 | `/api/applications` | POST | — | `application:create` | |
 | `/api/applications/[id]` | GET | — | `application:read` | |
 | `/api/applications/[id]` | PUT | — | `application:update` | |
 | `/api/applications/[id]` | DELETE | — | `application:delete` | |
 | `/api/features` | GET | — | `feature:read` | 指应用下 **Feature** 实体（功能模块） |
-| `/api/features` | POST | — | `feature:create` | |
+| `/api/features` | POST | 控制台应用只读 | `feature:create` | |
 | `/api/features/[id]` | GET | — | `feature:read` | |
-| `/api/features/[id]` | PUT | — | `feature:update` | |
-| `/api/features/[id]` | DELETE | — | `feature:delete` | |
+| `/api/features/[id]` | PUT | 控制台应用只读 | `feature:update` | |
+| `/api/features/[id]` | DELETE | 控制台应用只读 | `feature:delete` | |
 | `/api/applications/[id]/oauth` | GET | — | `oauth_client:read` | 响应含密钥相关字段，敏感 |
 | `/api/applications/[id]/oauth` | POST | — | `oauth_client:write` | |
 | `/api/applications/[id]/oauth` | PUT | — | `oauth_client:write` | |
@@ -69,6 +70,21 @@
 控制台鉴权只认组织内编码为 `rbac-admin` 的「控制台应用」名下的权限码。业务应用可以自由使用 `user:read` 之类的编码，不会因此获得控制台权限；业务应用通过 `permissions` scope 读取自己的权限。组织内没有控制台应用时沿用旧规则（匹配任意应用）。
 
 新建组织会自动创建控制台应用、权限目录和「超级管理员」角色并授予 owner，其中不含 `system_config:*`。
+
+### 角色与授权规则
+
+规则集中在 `src/lib/role-policy.ts`，检查和写入在同一个事务内完成。拒绝时返回 `{ "error": 中文说明, "code": 稳定编码 }`。
+
+- **角色只属于一个应用**，只能包含该应用的权限。同一应用可以给一个人多个角色，权限取合集；不同应用可以有同名角色。
+- **角色名可改，编码（`Role.code`）和所属应用创建后固定。** 下游按 `role_codes` 判断角色。
+- **权限码在应用内唯一**，已被角色使用后不能改；功能和权限不能移到其他应用。
+- **控制台角色只有 owner 能创建、修改、删除、分配和收回。** 组织管理员只管理业务应用的角色。管理员移出成员时，对方的控制台角色随成员关系一起收回。
+- **控制台应用的功能和权限只读**，由系统维护。
+- **owner 始终持有内置管理员角色**（控制台应用中编码为 `admin` 的角色，可以改名）。移交组织时，新 owner 自动获得它；原 owner 的角色不变，由新 owner 决定是否收回。迁移 014 为当时没有该角色的现任 owner 补上。
+- 不是 owner / admin 的成员即使有 `role:update`，也只能往角色里加入自己在该应用已有的权限。
+- 升级前没有任何权限的旧角色无法判断归属，`applicationId` 为空，选定应用后才能分配。
+
+每次分配、收回以及角色的新建、修改和删除都写入 `RoleChangeLog`，与变更同时成功或失败。随应用、功能或权限删除而发生的变化也会记录；本人注销账号不逐条记录。
 
 ## 占位（模块已有，路由待接）
 

@@ -209,8 +209,8 @@ test('a mail that could not be sent is reported, without revealing who has an ac
 
 test('organization admins cannot reuse an email in another letter case', async () => {
   await q(`INSERT INTO "Tenant" (id,name,slug) VALUES ('org','Org','org')`)
-  assert.equal(await data.createUser({ tenantId: 'org', name: 'X', email: 'ALICE@example.test' }), null)
-  const user = (await data.createUser({ tenantId: 'org', name: 'X', email: 'x@example.test' }))!
+  assert.equal(await data.createUser({ tenantId: 'org', name: 'X', email: 'ALICE@example.test' }, { userId: 'nobody' }), null)
+  const user = (await data.createUser({ tenantId: 'org', name: 'X', email: 'x@example.test' }, { userId: 'nobody' }))!
   const change = (email: string) => data.updateUser(user.id, 'org', { name: 'X', email }, 'admin')
   assert.deepEqual(await change('BOB@example.test'), { ok: false, error: 'email_taken' })
   assert.equal((await change('X@example.test')).ok, true)

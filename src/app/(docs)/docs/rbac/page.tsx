@@ -48,6 +48,20 @@ export default function DocsRbacPage() {
       </section>
 
       <section className="space-y-4">
+        <h2 className="docs-article-h2">角色与授权规则</h2>
+        <ul className="list-disc space-y-2 pl-5">
+          <li>每个角色只属于一个应用，只能包含该应用的权限。一个人在同一应用可以有多个角色，权限取合集。</li>
+          <li>角色名可以修改，角色编码创建后固定。接入的应用请按编码判断角色。</li>
+          <li>控制台角色能管理整个组织，只有组织负责人能修改和分配；组织管理员负责业务应用的角色。</li>
+          <li>组织负责人始终保留内置的控制台管理员角色，移交组织时新负责人会自动获得。</li>
+          <li>
+            分配、收回和修改角色都会留下授权记录，可在控制台查看，或通过{' '}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">GET /api/role-changes</code> 读取。
+          </li>
+        </ul>
+      </section>
+
+      <section className="space-y-4">
         <h2 className="docs-article-h2">平台管理员与「无租户」会话</h2>
         <p>
           标记为平台管理员（<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">User.isPlatformAdmin</code>）的账号，在<strong className="text-foreground">未选择</strong>{' '}

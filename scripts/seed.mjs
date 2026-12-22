@@ -81,17 +81,17 @@ async function upsertPermission(featureId, code, name) {
   return out.rows[0]
 }
 
-async function upsertRole(name, desc) {
+async function upsertRole(applicationId, code, name, desc) {
   const r = await db.execute({
-    sql: `SELECT * FROM "Role" WHERE "tenantId" = ? AND "name" = ?`,
-    args: [DEFAULT_TENANT_ID, name],
+    sql: `SELECT * FROM "Role" WHERE "applicationId" = ? AND "code" = ?`,
+    args: [applicationId, code],
   })
   if (r.rows[0]) return r.rows[0]
   const id = randomUUID()
   const t = now()
   await db.execute({
-    sql: `INSERT INTO "Role" ("id","name","description","tenantId","createdAt","updatedAt") VALUES (?,?,?,?,?,?)`,
-    args: [id, name, desc, DEFAULT_TENANT_ID, t, t],
+    sql: `INSERT INTO "Role" ("id","name","code","description","tenantId","applicationId","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?)`,
+    args: [id, name, code, desc, DEFAULT_TENANT_ID, applicationId, t, t],
   })
   const out = await db.execute({ sql: `SELECT * FROM "Role" WHERE "id" = ?`, args: [id] })
   return out.rows[0]
@@ -201,7 +201,7 @@ async function main() {
     createdPerms.push(await upsertPermission(String(fid), code, name))
   }
 
-  const adminRole = await upsertRole('超级管理员', '拥有系统全部权限')
+  const adminRole = await upsertRole(appId, 'admin', '超级管理员', '拥有系统全部权限')
   for (const perm of createdPerms) {
     await upsertRolePerm(String(adminRole.id), String(perm.id))
   }

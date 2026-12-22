@@ -226,7 +226,7 @@ test('a logout token is not accepted as an ID token hint', async () => {
 test('deleting an application drops its pending notices and sign-in records', async () => {
   await setStatus('bob', false)
   assert.equal((await notices()).length, 1)
-  await data.deleteApplication('shop', 'org')
+  await data.deleteApplication('shop', 'org', { userId: 'root' })
   assert.equal((await notices()).length, 0)
   assert.equal((await q(`SELECT 1 FROM "OAuth2Grant" WHERE "clientId" = 'shop'`)).rows.length, 0)
 })

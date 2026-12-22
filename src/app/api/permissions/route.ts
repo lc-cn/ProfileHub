@@ -4,6 +4,7 @@ import { createPermission, isUniqueConstraintError, listPermissions } from '@/li
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
 import { permissionBody, parseJsonBody } from '@/lib/request-schemas'
+import { rolePolicyResponse } from '@/lib/role-policy-response'
 import { requireTenantId } from '@/lib/tenant-server'
 
 export async function GET(request: NextRequest) {
@@ -44,6 +45,8 @@ export async function POST(request: NextRequest) {
     if (!permission) return NextResponse.json({ error: '功能不存在或不属于当前租户' }, { status: 400 })
     return NextResponse.json(permission, { status: 201 })
   } catch (error: unknown) {
+    const denied = rolePolicyResponse(error)
+    if (denied) return denied
     if (isUniqueConstraintError(error)) {
       return NextResponse.json({ error: '该功能下权限编码已存在' }, { status: 400 })
     }

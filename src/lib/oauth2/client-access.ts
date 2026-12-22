@@ -40,21 +40,25 @@ export async function resolveUsableTokenClient(aud: unknown, userId: string): Pr
   return client
 }
 
-export type ApplicationGrants = { permissions: string[]; roles: string[] }
+export type ApplicationGrants = { permissions: string[]; roles: string[]; role_codes: string[] }
 
-/** 用户在某应用下的权限码，以及授予这些权限的角色名。不包含其他应用的数据。 */
+/**
+ * 用户在某应用下的权限码，以及在该应用中的角色名和角色编码。不包含其他应用的数据。
+ * 角色名可能被改名，下游应按 `role_codes` 判断。
+ */
 export async function getApplicationGrants(userId: string, applicationId: string): Promise<ApplicationGrants> {
   const r = await getDb().execute({
-    sql: `SELECT DISTINCT p."code" AS "code", r."name" AS "role"
+    sql: `SELECT r."name" AS "roles", r."code" AS "role_codes", p."code" AS "permissions"
           FROM "UserRole" ur
-          JOIN "Role" r ON r."id" = ur."roleId"
-          JOIN "RolePermission" rp ON rp."roleId" = r."id"
-          JOIN "Permission" p ON p."id" = rp."permissionId"
-          JOIN "Feature" f ON f."id" = p."featureId"
-          JOIN "Application" a ON a."id" = f."applicationId" AND a."tenantId" = r."tenantId"
-          WHERE ur."userId" = ? AND a."id" = ?`,
-    args: [userId, applicationId],
+          JOIN "Role" r ON r."id" = ur."roleId" AND r."applicationId" = ?
+          JOIN "Application" a ON a."id" = r."applicationId" AND a."tenantId" = r."tenantId"
+          LEFT JOIN "RolePermission" rp ON rp."roleId" = r."id"
+          LEFT JOIN "Permission" p ON p."id" = rp."permissionId"
+            AND p."featureId" IN (SELECT "id" FROM "Feature" WHERE "applicationId" = a."id")
+          WHERE ur."userId" = ?`,
+    args: [applicationId, userId],
   })
-  const unique = (key: 'code' | 'role') => [...new Set(r.rows.map((row) => String(row[key])))].sort()
-  return { permissions: unique('code'), roles: unique('role') }
+  const unique = (key: keyof ApplicationGrants) =>
+    [...new Set(r.rows.flatMap((row) => (row[key] == null ? [] : [String(row[key])])))].sort()
+  return { permissions: unique('permissions'), roles: unique('roles'), role_codes: unique('role_codes') }
 }
