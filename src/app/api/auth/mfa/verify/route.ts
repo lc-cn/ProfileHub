@@ -6,19 +6,15 @@ import { verifyAuthCsrf } from '@/lib/auth-csrf'
 import { sessionCookieSecure } from '@/lib/auth-cookie'
 import { buildSessionJwtClaims } from '@/lib/auth-token-build'
 import { requireMfaPendingSession } from '@/lib/mfa-session-gate'
-import { hashBackupCode, normalizeBackupCodeInput } from '@/lib/mfa-backup-codes'
-import { matchTotpStep } from '@/lib/mfa-totp'
-import { openSecret } from '@/lib/secrets-aead'
+import { spendMfaCode } from '@/lib/mfa-code'
 import { SESSION_MAX_AGE, clearSessionCookieOnResponse, setSessionTokenOnResponse } from '@/lib/session-cookie-set'
 import {
-  claimTotpStep,
   clearMfaAttempts,
   consumeWebAuthnChallenge,
   getUserMfaRow,
   getWebAuthnCredentialByCredentialId,
   mfaFailIncrementAndCheckRevoke,
   reserveMfaAttempt,
-  tryConsumeBackupCode,
   updateWebAuthnCredentialCounter,
 } from '@/lib/security-data-access'
 import { getWebAuthnExpectedOrigin, getWebAuthnRpId } from '@/lib/webauthn-rp'
@@ -66,24 +62,9 @@ export async function POST(req: NextRequest) {
 
     let ok = false
 
-    if (kind === 'totp') {
-      const code = typeof body.totp === 'string' ? body.totp : ''
-      if (!mfaRow.totpSecretEnc) return onFail()
-      try {
-        const secret = openSecret(mfaRow.totpSecretEnc, `user:${userId}:totp`)
-        const step = matchTotpStep(secret, code)
-        ok = step != null && (await claimTotpStep(userId, step))
-      } catch {
-        ok = false
-      }
-    } else if (kind === 'backup') {
-      const raw = typeof body.backupCode === 'string' ? body.backupCode : ''
-      const norm = normalizeBackupCodeInput(raw)
-      if (!norm || !mfaRow.backupCodesSalt) {
-        return onFail()
-      }
-      const h = hashBackupCode(norm, userId, mfaRow.backupCodesSalt)
-      ok = await tryConsumeBackupCode(userId, h)
+    if (kind === 'totp' || kind === 'backup') {
+      const code = kind === 'totp' ? body.totp : body.backupCode
+      ok = await spendMfaCode(userId, mfaRow, kind, typeof code === 'string' ? code : '')
     } else if (kind === 'passkey') {
       const challengeId = typeof body.passkey?.challengeId === 'string' ? body.passkey.challengeId : ''
       const credential = body.passkey?.credential

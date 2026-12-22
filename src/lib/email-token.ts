@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import type { Transaction } from '@libsql/client'
 import { getDb } from '@/lib/db'
 
 export const EMAIL_TOKEN_MINUTES = 30
@@ -52,18 +53,21 @@ export async function readRegisterEmail(token: string): Promise<string | null> {
 const USABLE_RESET = `"tokenHash" = ? AND "purpose" = 'reset_password' AND "expiresAt" >= ? AND EXISTS (
   SELECT 1 FROM "User" u WHERE u."id" = "EmailToken"."userId" AND u."status" = 1 AND LOWER(u."email") = LOWER("EmailToken"."email"))`
 
-/** 重设链接对应的邮箱，不作废链接 */
-export async function readResetEmail(token: string): Promise<string | null> {
-  const r = await getDb().execute({ sql: `SELECT "email" FROM "EmailToken" WHERE ${USABLE_RESET}`, args: [hash(token), nowSec()] })
-  return r.rows[0] ? String(r.rows[0].email) : null
-}
+type ResetLink = { userId: string; email: string; callbackUrl: string | null; mfaRequired: boolean }
 
-/** 取出并作废重设链接；并发提交时只有一次成功 */
-export async function consumeResetToken(token: string): Promise<{ userId: string; callbackUrl: string | null } | null> {
-  const r = await getDb().execute({
-    sql: `DELETE FROM "EmailToken" WHERE ${USABLE_RESET} RETURNING "userId","callbackUrl"`,
+/** 查看仍可用的重设链接，不作废。`mfaRequired` 表示账号开启了两步验证 */
+export async function readResetToken(token: string, db: Pick<Transaction, 'execute'> = getDb()): Promise<ResetLink | null> {
+  const r = await db.execute({
+    sql: `SELECT "userId","email","callbackUrl",
+            EXISTS (SELECT 1 FROM "UserMfaSecurity" m WHERE m."userId" = "EmailToken"."userId" AND m."mfaEnabled" = 1) AS "mfa"
+          FROM "EmailToken" WHERE ${USABLE_RESET}`,
     args: [hash(token), nowSec()],
   })
   const row = r.rows[0]
-  return row ? { userId: String(row.userId), callbackUrl: row.callbackUrl == null ? null : String(row.callbackUrl) } : null
+  return row ? {
+    userId: String(row.userId),
+    email: String(row.email),
+    callbackUrl: row.callbackUrl == null ? null : String(row.callbackUrl),
+    mfaRequired: Number(row.mfa) === 1,
+  } : null
 }

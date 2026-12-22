@@ -4,7 +4,7 @@ import { resolveTenantLifecycleDisplay, type TenantLifecycleDisplay } from '@/li
 import { hashInvitationToken, newInvitationPlainToken } from '@/lib/invitation-token'
 import { OAUTH_CLIENT_TABLES } from '@/lib/oauth2/store'
 import { cancelDisabledNotices, enqueueLogoutNotices } from '@/lib/logout-notices'
-import { consumeResetToken } from '@/lib/email-token'
+import { readResetToken } from '@/lib/email-token'
 import { hashPassword, isPasswordHash } from '@/lib/password'
 import { withWriteTx } from '@/lib/db-tx'
 import { bootstrapConsoleForTenant, CONSOLE_ADMIN_ROLE_CODE, CONSOLE_APPLICATION_CODE } from '@/lib/console-bootstrap'
@@ -1389,6 +1389,7 @@ export async function updateUser(
       // 改密或停用后，已登录的会话和下游刷新令牌立即失效
       const revokeSessions = !!data.password || (current.status && !next.status)
       if (revokeSessions) await revokeUserRefreshTokens(tx, id)
+      if (data.password) await dropRecoveryLinks(tx, id)
       if (next.status !== current.status) await onStatusChange(tx, id, next.status, current.updatedAt)
       await tx.execute({
         // 换邮箱后原有的验证状态不再成立
@@ -1488,28 +1489,35 @@ export async function changeUserPassword(userId: string, newPassword: string) {
   await withWriteTx((tx) => writePassword(tx, userId, newPassword))
 }
 
-/** 改密后，已登录的会话、下游刷新令牌和还没使用的重设链接都失效 */
+/** 改密后，已登录的会话、下游刷新令牌和还没使用的重设、恢复链接都失效 */
 async function writePassword(tx: Transaction, userId: string, newPassword: string) {
   await tx.execute({
     sql: `UPDATE "User" SET "password" = ?, "credentialVersion" = "credentialVersion" + 1, "updatedAt" = ? WHERE "id" = ?`,
     args: [hashPassword(newPassword), nowIso(), userId],
   })
   await revokeUserRefreshTokens(tx, userId)
+  await dropRecoveryLinks(tx, userId)
+}
+
+async function dropRecoveryLinks(tx: Transaction, userId: string) {
   await tx.execute({ sql: `DELETE FROM "EmailToken" WHERE "userId" = ? AND "purpose" = 'reset_password'`, args: [userId] })
+  await tx.execute({ sql: `DELETE FROM "MfaRecoveryToken" WHERE "userId" = ?`, args: [userId] })
 }
 
 /**
  * 凭邮件里的一次性链接重设密码。链接能打开说明邮箱属于本人，因此同时记为已验证。
- * 链接无效、账号已停用或申请后换过邮箱时返回 null。
+ * 链接的检查、作废和改密在同一事务内，期间账号状态不会变化。
+ * 链接无效、账号已停用、申请后换过邮箱，或开启了两步验证但没有通过时返回 null。
  */
-export async function resetPasswordWithToken(token: string, newPassword: string) {
-  const consumed = await consumeResetToken(token)
-  if (!consumed) return null
-  await withWriteTx(async (tx) => {
-    await writePassword(tx, consumed.userId, newPassword)
-    await tx.execute({ sql: `UPDATE "User" SET "emailVerified" = COALESCE("emailVerified", ?) WHERE "id" = ?`, args: [nowIso(), consumed.userId] })
+export async function resetPasswordWithToken(token: string, newPassword: string, mfaPassed: boolean) {
+  return withWriteTx(async (tx) => {
+    const link = await readResetToken(token, tx)
+    if (!link || (link.mfaRequired && !mfaPassed)) return null
+    // 同时作废这条链接
+    await writePassword(tx, link.userId, newPassword)
+    await tx.execute({ sql: `UPDATE "User" SET "emailVerified" = COALESCE("emailVerified", ?) WHERE "id" = ?`, args: [nowIso(), link.userId] })
+    return link
   })
-  return consumed
 }
 
 export async function listSystemConfigs() {

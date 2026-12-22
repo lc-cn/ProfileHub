@@ -79,10 +79,11 @@ export function ResetStart({ enabled, callbackUrl }: { enabled: boolean; callbac
   )
 }
 
-export function ResetFinish({ token, email }: { token: string; email: string | null }) {
+export function ResetFinish({ token, email, mfaRequired }: { token: string; email: string | null; mfaRequired: boolean }) {
   const { t } = useI18n()
   const errorText = useErrorText()
   const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [done, setDone] = useState<{ callbackUrl: string | null }>()
@@ -110,7 +111,7 @@ export function ResetFinish({ token, email }: { token: string; email: string | n
     try {
       setDone(await requestJson<{ callbackUrl: string | null }>('/api/auth/password-reset/complete', {
         method: 'POST',
-        body: { token, password, csrfToken: await getCsrfToken() },
+        body: { token, password, code: mfaRequired ? code : undefined, csrfToken: await getCsrfToken() },
       }))
     } catch (failure) {
       setError(errorText(failure))
@@ -128,6 +129,11 @@ export function ResetFinish({ token, email }: { token: string; email: string | n
         <Field label={t('resetPassword.password')} hint={t('register.passwordHint')}>
           {(control) => <PasswordInput {...control} autoComplete="new-password" required minLength={8} maxLength={200} value={password} onChange={(e) => setPassword(e.target.value)} />}
         </Field>
+        {mfaRequired ? (
+          <Field label={t('resetPassword.code')} hint={t('resetPassword.codeHint')}>
+            {(control) => <Input {...control} autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false} required maxLength={64} value={code} onChange={(e) => setCode(e.target.value)} />}
+          </Field>
+        ) : null}
         <Button type="submit" className="w-full" loading={busy}>{t(busy ? 'experience.saving' : 'resetPassword.submit')}</Button>
       </form>
     </AuthFrame>

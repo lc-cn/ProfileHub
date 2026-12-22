@@ -848,6 +848,8 @@ export const en: Messages = {
     finishTitle: 'Set a new password',
     finishIntro: 'Set a new password for {{email}}. All devices will need to sign in again.',
     password: 'New password',
+    code: 'Authenticator or backup code',
+    codeHint: 'This account uses two-step verification. Enter the 6-digit code from your authenticator app or a 16-character backup code. If you have neither, contact an administrator.',
     submit: 'Save new password',
     doneTitle: 'Password reset',
     done: 'Sign in with your new password. If you think someone else used your account, review your sign-in methods under Security in My account.',

@@ -67,6 +67,8 @@ export const resetPasswordBody = z.object({
   csrfToken: z.string({ error: '请求无效' }),
   token: z.string({ error: '链接无效' }),
   password: newPassword,
+  /** 动态码或备份码；账号开启了两步验证时必填 */
+  code: z.string({ error: '请求无效' }).max(64, '验证失败').optional(),
 })
 
 export const systemConfigBody = z.object({
