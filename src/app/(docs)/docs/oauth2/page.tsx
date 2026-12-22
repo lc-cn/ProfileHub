@@ -179,6 +179,11 @@ export default async function OAuth2DocsPage() {
             ：同意页展示名称、Logo 等与该应用记录一致。
           </p>
 
+          <p>
+            贵方也可以提供<strong className="text-foreground">接入链接</strong>，让管理员不用逐项填写：<Code>/applications/new?client_name=…&amp;code=…&amp;redirect_uri=…&amp;scope=…</Code>
+            。链接只预填内容，管理员核对后才保存；也可以带 <Code>post_logout_redirect_uri</Code> 与 <Code>backchannel_logout_uri</Code>。
+          </p>
+
           <H3 id="register-fields">3.2 回调、Scope、令牌与客户端类型</H3>
           <ul className="list-disc space-y-2 pl-5">
             <li>
@@ -199,10 +204,10 @@ export default async function OAuth2DocsPage() {
               <strong className="text-foreground">Scope</strong>：在控制台勾选允许的 scope；若需 <Code>refresh_token</Code>，须同时勾选允许 refresh 授权，并在授权请求中包含 <Code>offline_access</Code>（且该 scope 在白名单内）。勾选 <Code>permissions</Code> 后，应用可以读取用户在本应用下的角色与权限码。
             </li>
             <li>
-              <strong className="text-foreground">谁可以登录</strong>：默认所有 ProfileHub 用户；设为“仅本组织成员”后，其他用户会带着 <Code>error=access_denied</Code> 回到回调地址；设为“仅已分配角色的人”后，只有在“角色”标签里单独分配过角色的人能登录。停用应用会立即停止授权、换令牌与刷新。
+              <strong className="text-foreground">谁可以登录</strong>：默认所有 ProfileHub 用户；设为“仅本组织成员”后，其他用户会看到原因并可以换账号，取消后带着 <Code>error=access_denied</Code> 回到回调地址；设为“仅已分配角色的人”后，只有在“角色”标签里单独分配过角色的人能登录。停用应用会立即停止授权、换令牌与刷新。
             </li>
             <li>
-              <strong className="text-foreground">要求重新登录</strong>：授权请求可带 <Code>prompt=login</Code> 或 <Code>max_age</Code>（秒）。用户先选择一个已登录的账号，再验证是本人；带 <Code>login_hint=&lt;sub&gt;</Code> 可让对应的账号排在最前。下游必须校验 ID Token 里的 <Code>auth_time</Code> 和 <Code>sub</Code>，不能只依赖请求参数。用户可以在同一浏览器登录多个账号，需要让用户重新选择时可带 <Code>prompt=select_account</Code>。
+              <strong className="text-foreground">要求重新登录</strong>：授权请求可带 <Code>prompt=login</Code> 或 <Code>max_age</Code>（秒）。用户先选择一个已登录的账号，再验证是本人；带 <Code>login_hint=&lt;sub&gt;</Code> 可让对应的账号排在最前。下游必须校验 ID Token 里的 <Code>auth_time</Code> 和 <Code>sub</Code>，不能只依赖请求参数。用户可以在同一浏览器登录多个账号，需要让用户重新选择时可带 <Code>prompt=select_account</Code>；想直接打开注册页时可带 <Code>prompt=create</Code>。
             </li>
             <li>
               <strong className="text-foreground">更换密钥</strong>：可让旧密钥继续有效 24 小时或 7 天，便于不停机切换。
@@ -264,8 +269,7 @@ export default async function OAuth2DocsPage() {
               ，在查询串中附带 <Code>error</Code>、<Code>error_description</Code>，并尽量保留 <Code>state</Code>。
             </li>
             <li>
-              部分错误（如缺少 <Code>client_id</Code>、<Code>redirect_uri</Code> 未在白名单、<Code>invalid_client</Code>）可能返回 <strong className="text-foreground">JSON 4xx</strong>
-              ，不会重定向到贵方回调地址——贵方前端应对非 3xx 响应做兜底提示。
+              部分错误（如缺少 <Code>client_id</Code>、<Code>redirect_uri</Code> 未在白名单、<Code>invalid_client</Code>）不会重定向到贵方回调地址：浏览器会看到说明页，应用的管理员登录后能看到哪里不一致；其他调用方得到 <strong className="text-foreground">JSON 4xx</strong>。
             </li>
           </ul>
 

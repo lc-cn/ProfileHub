@@ -8,7 +8,8 @@ import { listConfirmableAccounts } from '@/lib/account-confirm'
 import { listBrowserAccounts } from '@/lib/browser-accounts'
 import { githubConfigured } from '@/lib/github-login'
 import { mailConfigured } from '@/lib/mailer'
-import { registrationOpen } from '@/lib/tenant-policy'
+import { loginApplication } from '@/lib/oauth2/login-application'
+import { registrationAvailable } from '@/lib/registration'
 
 export const metadata: Metadata = { title: '登录' }
 
@@ -26,7 +27,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
         accounts={reauth === '1' ? [] : await listBrowserAccounts(requestHeaders)}
         confirmable={reauth === '1' ? await listConfirmableAccounts(requestHeaders, typeof callbackUrl === 'string' ? callbackUrl : null) : []}
         githubEnabled={githubEnabled}
-        registerEnabled={registrationOpen() && (githubEnabled || mailConfigured())}
+        registerEnabled={registrationAvailable()}
+        application={await loginApplication(callbackUrl)}
         resetEnabled={mailConfigured()}
       />
     </Suspense>

@@ -10,12 +10,13 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useErrorText } from '@/hooks/use-error-text'
 import { useI18n } from '@/i18n/context'
+import type { LoginApplication } from '@/lib/oauth2/login-application'
 import { requestJson } from '@/lib/request-json'
 
 const loginHref = (callbackUrl?: string | null) =>
   callbackUrl ? `/login?callbackUrl=${encodeURIComponent(callbackUrl)}` : '/login'
 
-export function ResetStart({ enabled, callbackUrl }: { enabled: boolean; callbackUrl?: string }) {
+export function ResetStart({ enabled, callbackUrl, application }: { application: LoginApplication | null; enabled: boolean; callbackUrl?: string }) {
   const { t } = useI18n()
   const errorText = useErrorText()
   const [email, setEmail] = useState('')
@@ -49,7 +50,7 @@ export function ResetStart({ enabled, callbackUrl }: { enabled: boolean; callbac
 
   if (sentTo) {
     return (
-      <AuthFrame title={t('register.sentTitle')}>
+      <AuthFrame application={application} title={t('register.sentTitle')}>
         <div className="app-form-stack">
           <p role="status" className="break-words text-sm leading-[1.375rem]">{t('resetPassword.sent', { email: sentTo })}</p>
           <Button variant="outline" className="w-full" onClick={() => setSentTo('')}>{t('register.changeEmail')}</Button>
@@ -60,7 +61,7 @@ export function ResetStart({ enabled, callbackUrl }: { enabled: boolean; callbac
   }
 
   return (
-    <AuthFrame title={t('resetPassword.title')} description={t(enabled ? 'resetPassword.intro' : 'resetPassword.closed')}>
+    <AuthFrame application={application} title={t('resetPassword.title')} description={t(enabled ? 'resetPassword.intro' : 'resetPassword.closed')}>
       <div className="app-form-stack">
         {enabled ? (
           <form onSubmit={submit} className="app-form-stack">
@@ -79,7 +80,7 @@ export function ResetStart({ enabled, callbackUrl }: { enabled: boolean; callbac
   )
 }
 
-export function ResetFinish({ token, email }: { token: string; email: string | null }) {
+export function ResetFinish({ token, email, application }: { application: LoginApplication | null; token: string; email: string | null }) {
   const { t } = useI18n()
   const errorText = useErrorText()
   const [password, setPassword] = useState('')
@@ -89,14 +90,14 @@ export function ResetFinish({ token, email }: { token: string; email: string | n
 
   if (done) {
     return (
-      <AuthFrame title={t('resetPassword.doneTitle')} description={t('resetPassword.done')}>
+      <AuthFrame application={application} title={t('resetPassword.doneTitle')} description={t('resetPassword.done')}>
         <Button asChild className="w-full"><Link href={loginHref(done.callbackUrl)}>{t('login.signIn')}</Link></Button>
       </AuthFrame>
     )
   }
   if (!email) {
     return (
-      <AuthFrame title={t('register.expiredTitle')} description={t('resetPassword.expired')}>
+      <AuthFrame application={application} title={t('register.expiredTitle')} description={t('resetPassword.expired')}>
         <Button asChild className="w-full"><Link href="/reset-password">{t('resetPassword.again')}</Link></Button>
       </AuthFrame>
     )
@@ -120,7 +121,7 @@ export function ResetFinish({ token, email }: { token: string; email: string | n
   }
 
   return (
-    <AuthFrame title={t('resetPassword.finishTitle')} description={t('resetPassword.finishIntro', { email })}>
+    <AuthFrame application={application} title={t('resetPassword.finishTitle')} description={t('resetPassword.finishIntro', { email })}>
       <form onSubmit={submit} className="app-form-stack">
         <FormAlert>{error}</FormAlert>
         {/* 让密码管理器更新正确邮箱下的密码 */}

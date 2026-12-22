@@ -15,10 +15,12 @@ import { Input } from '@/components/ui/input'
 import { useErrorText } from '@/hooks/use-error-text'
 import { useI18n } from '@/i18n/context'
 import type { ConfirmableAccount, ConfirmMethod } from '@/lib/account-confirm'
+import type { LoginApplication } from '@/lib/oauth2/login-application'
 import { requestJson, RequestError } from '@/lib/request-json'
 
 /** 验证所选账号的本人，不用再填邮箱。一次只显示一种验证方式，其他方式可切换 */
-export function ConfirmAccount({ account, callbackUrl, onBack, onUseFullSignIn }: {
+export function ConfirmAccount({ application, account, callbackUrl, onBack, onUseFullSignIn }: {
+  application: LoginApplication | null
   account: ConfirmableAccount
   callbackUrl: string
   onBack: () => void
@@ -64,7 +66,7 @@ export function ConfirmAccount({ account, callbackUrl, onBack, onUseFullSignIn }
 
   const others = account.methods.filter((m) => m !== method)
   return (
-    <AuthFrame title={t('confirmAccount.title')} description={t('confirmAccount.description')}>
+    <AuthFrame application={application} title={t('confirmAccount.title')} description={t('confirmAccount.description')}>
       <div className="app-form-stack">
         <Button type="button" variant="ghost" size="sm" className="-mt-2 self-start text-muted-foreground" disabled={busy} onClick={onBack}>
           <ArrowLeft className="size-4" aria-hidden />

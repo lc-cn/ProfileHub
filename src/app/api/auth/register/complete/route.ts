@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { verifyAuthCsrf } from '@/lib/auth-csrf'
 import { clientIpFromHeaders } from '@/lib/client-ip'
 import { registerAccount } from '@/lib/data-access'
-import { consumeEmailToken, readRegisterEmail } from '@/lib/email-token'
+import { consumeEmailToken, readRegisterToken } from '@/lib/email-token'
 import { newAccountLimits, reserveRequest } from '@/lib/failure-limit'
 import { parseJsonBody, registerBody } from '@/lib/request-schemas'
 import { insertSecurityAudit } from '@/lib/security-data-access'
@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
     if (!registrationOpen()) return NextResponse.json({ error: '当前未开放注册' }, { status: 403 })
     const expired = () => NextResponse.json({ error: '链接已失效，请重新注册' }, { status: 400 })
     // 无效链接不占建号名额；被限流时链接也不作废，稍后仍可使用
-    if (!(await readRegisterEmail(data.token))) return expired()
+    if (!(await readRegisterToken(data.token))) return expired()
     if (!(await reserveRequest(newAccountLimits(clientIpFromHeaders(req.headers))))) {
       return NextResponse.json({ error: '请求过于频繁，请稍后再试' }, { status: 429 })
     }

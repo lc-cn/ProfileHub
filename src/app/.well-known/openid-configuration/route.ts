@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { registrationAvailable } from '@/lib/registration'
 import { getOAuthIssuer } from '@/lib/oauth2/issuer'
 import { getOAuthJwks, oauthSigningAlgsSupported } from '@/lib/oauth2/jwt-as'
 
@@ -29,7 +30,7 @@ export async function GET() {
       scopes_supported: ['openid', 'profile', 'email', 'offline_access', 'permissions'],
       token_endpoint_auth_methods_supported: ['client_secret_post', 'client_secret_basic', 'none'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
-      prompt_values_supported: ['none', 'login', 'select_account', 'consent'],
+      prompt_values_supported: ['none', 'login', 'select_account', 'consent', ...(registrationAvailable() ? ['create'] : [])],
       claims_supported: ['sub', 'iss', 'aud', 'exp', 'iat', 'auth_time', 'email', 'email_verified', 'name', 'picture', 'nonce', 'permissions', 'roles'],
     }
 

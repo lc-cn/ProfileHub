@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { KeyRound } from 'lucide-react'
 import { CopyButton } from '@/components/common/copy-button'
@@ -19,11 +19,13 @@ import { Textarea } from '@/components/ui/textarea'
 import { useErrorText } from '@/hooks/use-error-text'
 import { useToast } from '@/hooks/use-toast'
 import { useI18n } from '@/i18n/context'
+import { redirectUriProblem } from '@/lib/oauth2/client-uris'
+import type { ConnectPrefill } from '@/lib/oauth2/connect-link'
 import { PermissionCodes } from '@/lib/permission-codes'
 import { requestJson } from '@/lib/request-json'
 import {
-  defaultFormState,
   formStateFromDto,
+  initialFormState,
   scopesFromForm,
   type OAuth2ClientDto,
   type OAuth2ClientFormState,
@@ -74,12 +76,13 @@ function CheckboxRow({ id, label, hint, checked, disabled, onChange }: {
   )
 }
 
-export function ApplicationIdpFormPage({ applicationId, issuer, applicationName, mode, initialRow }: {
+export function ApplicationIdpFormPage({ applicationId, issuer, applicationName, mode, initialRow, prefill }: {
   applicationId: string
   issuer: string
   applicationName: string
   mode: 'create' | 'edit'
   initialRow?: OAuth2ClientDto | null
+  prefill?: ConnectPrefill | null
 }) {
   const { t, locale } = useI18n()
   const canWrite = useManagementAccess().can(PermissionCodes.OAUTH_CLIENT_WRITE)
@@ -87,15 +90,25 @@ export function ApplicationIdpFormPage({ applicationId, issuer, applicationName,
   const errorText = useErrorText()
   const router = useRouter()
   const [base, setBase] = useState<OAuth2ClientFormState>(() =>
-    initialRow ? formStateFromDto(initialRow) : { ...defaultFormState(), name: applicationName }
+    initialRow ? formStateFromDto(initialRow) : initialFormState(applicationName, prefill)
   )
   const [form, setForm] = useState(base)
   const dirty = JSON.stringify(form) !== JSON.stringify(base)
-  const [newSecret, setNewSecret] = useState('')
+  const [issued, setIssued] = useState<{ clientId: string; clientSecret: string }>()
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<Errors>({})
   const [error, setError] = useState('')
   const formRef = useFocusFirstInvalid(errors)
+  const issuedRef = useRef<HTMLElement>(null)
+  // 凭据显示在页面顶部，而保存按钮在底部：保存后带用户过去，避免错过只显示一次的内容
+  useEffect(() => {
+    if (!issued) return
+    issuedRef.current?.scrollIntoView({ block: 'start' })
+    issuedRef.current?.focus({ preventScroll: true })
+  }, [issued])
+  const credentials = issued
+    ? `OIDC_ISSUER=${issuer}\nOIDC_CLIENT_ID=${issued.clientId}\nOIDC_CLIENT_SECRET=${issued.clientSecret}`
+    : ''
   const errorCount = Object.keys(errors).length
 
   const sections = [
@@ -114,6 +127,15 @@ export function ApplicationIdpFormPage({ applicationId, issuer, applicationName,
     const found: Errors = {}
     if (!form.name.trim()) found.name = t('ui.required', { field: t('oauth2Clients.colName') })
     if (!form.redirectLines.trim()) found.redirectLines = t('ui.required', { field: t('oauth2Clients.redirectUris') })
+    // 已登记的地址可能不符合后来的规则，只检查新填的
+    for (const [key, saved] of [['redirectLines', initialRow?.redirectUris], ['postLogoutLines', initialRow?.postLogoutRedirectUris]] as const) {
+      form[key].split('\n').some((line, index) => {
+        const uri = line.trim()
+        const problem = uri && !saved?.includes(uri) ? redirectUriProblem(uri) : null
+        if (problem) found[key] = t('connect.badLine', { line: index + 1, reason: locale === 'zh' ? problem : 'enter a full https:// address without wildcards or #' })
+        return Boolean(problem)
+      })
+    }
     for (const key of ['backchannelLogoutUri', 'logoUrl', 'clientUri', 'policyUri', 'tosUri'] as const) {
       if (form[key].trim() && !/^https?:\/\/[^\s/]+/i.test(form[key].trim())) found[key] = t('ui.invalidUrl')
     }
@@ -166,12 +188,12 @@ export function ApplicationIdpFormPage({ applicationId, issuer, applicationName,
     if (Object.keys(found).length > 0) return
     setBusy(true)
     try {
-      const data = await requestJson<{ clientSecret?: string }>(`/api/applications/${applicationId}/oauth`, {
+      const data = await requestJson<{ clientId: string; clientSecret?: string }>(`/api/applications/${applicationId}/oauth`, {
         method: mode === 'edit' ? 'PUT' : 'POST',
         body: buildPayload(),
       })
       toast({ title: t(mode === 'edit' ? 'oauth2Clients.updated' : 'oauth2Clients.created') })
-      setNewSecret(data.clientSecret ?? '')
+      setIssued(data.clientSecret ? { clientId: data.clientId, clientSecret: data.clientSecret } : undefined)
       const saved = { ...form, clientSecret: '', regenerateSecret: false, secretGraceHours: 0 }
       setForm(saved)
       setBase(saved)
@@ -212,21 +234,34 @@ export function ApplicationIdpFormPage({ applicationId, issuer, applicationName,
       <UnsavedGuard dirty={dirty} />
       {canWrite ? null : <p role="status" className="rounded-xl bg-muted px-4 py-3 text-sm">{t('experience.readOnly')}</p>}
 
-      {newSecret ? (
-        <section role="alert" className="space-y-4 rounded-2xl bg-warning-soft p-4 sm:p-6">
+      {mode === 'create' && !issued ? (
+        <section aria-labelledby="connect-steps" className="soft-card space-y-3 p-4 sm:p-6">
+          <h2 id="connect-steps" className="text-base font-semibold">{t('connect.stepsTitle')}</h2>
+          <ol className="list-decimal space-y-1.5 pl-5 text-sm leading-[1.375rem] marker:text-muted-foreground">
+            <li>{t('connect.step1')}</li>
+            <li>{t('connect.step2')}</li>
+            <li>{t('connect.step3')}</li>
+          </ol>
+          {prefill ? <p className="rounded-xl bg-tone-soft px-4 py-3 text-sm leading-[1.375rem]">{t('connect.prefilled')}</p> : null}
+        </section>
+      ) : null}
+
+      {issued ? (
+        <section ref={issuedRef} tabIndex={-1} role="alert" className="scroll-mt-28 space-y-4 rounded-2xl bg-warning-soft p-4 sm:p-6">
           <div className="flex items-start gap-3 text-warning">
             <KeyRound className="mt-0.5 size-5 shrink-0" aria-hidden />
             <p className="font-medium">{t('oauth2Clients.secretOnce')}</p>
           </div>
-          <code className="block break-all rounded-lg bg-card p-3 text-sm">{newSecret}</code>
+          <code className="block whitespace-pre-wrap break-all rounded-lg bg-card p-3 text-sm">{credentials}</code>
           <div className="flex flex-wrap gap-2">
-            <CopyButton size="default" value={newSecret} label={t('oauth2Clients.copySecret')} text={t('oauth2Clients.copySecret')} />
-            <Button type="button" onClick={() => setNewSecret('')}>{t('oauth2Clients.savedSecretContinue')}</Button>
+            <CopyButton size="default" value={credentials} label={t('connect.copyAll')} text={t('connect.copyAll')} />
+            <CopyButton size="default" value={issued.clientSecret} label={t('oauth2Clients.copySecret')} text={t('oauth2Clients.copySecret')} />
+            <Button type="button" onClick={() => setIssued(undefined)}>{t('oauth2Clients.savedSecretContinue')}</Button>
           </div>
         </section>
       ) : null}
 
-      {initialRow ? <ConnectionDetails issuer={issuer} clientId={initialRow.clientId} callbacks={initialRow.redirectUris} /> : null}
+      {initialRow ? <ConnectionDetails issuer={issuer} clientId={initialRow.clientId} callbacks={initialRow.redirectUris} scopes={initialRow.allowedScopes} /> : null}
 
       <div className="gap-10 lg:grid lg:grid-cols-[10rem_minmax(0,1fr)] lg:items-start">
         <nav aria-label={t('oauth2Clients.navSections')} className="sticky top-24 hidden flex-col gap-1 lg:flex">
@@ -258,7 +293,7 @@ export function ApplicationIdpFormPage({ applicationId, issuer, applicationName,
                   <Textarea {...control} rows={4} className="font-mono text-[0.8125rem]" placeholder="https://app.example.com/oauth/callback" value={form.redirectLines} onChange={(e) => patch({ redirectLines: e.target.value })} />
                 )}
               </Field>
-              <Field label={t('oauth2Clients.postLogoutUris')} hint={t('oauth2Clients.hintPostLogout')}>
+              <Field label={t('oauth2Clients.postLogoutUris')} hint={t('oauth2Clients.hintPostLogout')} error={errors.postLogoutLines}>
                 {(control) => (
                   <Textarea {...control} rows={3} className="font-mono text-[0.8125rem]" placeholder="https://app.example.com/" value={form.postLogoutLines} onChange={(e) => patch({ postLogoutLines: e.target.value })} />
                 )}
@@ -295,7 +330,7 @@ export function ApplicationIdpFormPage({ applicationId, issuer, applicationName,
                   checked={form.grantRefreshToken}
                   onChange={(grantRefreshToken) => patch({ grantRefreshToken, ...(grantRefreshToken ? {} : { scopeOffline: false }) })}
                 />
-                <CheckboxRow id="confidential" label={t('oauth2Clients.confidential')} checked={form.confidential} onChange={(confidential) => patch({ confidential })} />
+                <CheckboxRow id="confidential" label={t('oauth2Clients.confidential')} hint={t('oauth2Clients.hintConfidential')} checked={form.confidential} onChange={(confidential) => patch({ confidential })} />
               </div>
 
               {form.confidential ? (
@@ -386,7 +421,7 @@ export function ApplicationIdpFormPage({ applicationId, issuer, applicationName,
                 >
                   {t('console.discard')}
                 </Button>
-                <Button type="submit" loading={busy} disabled={Boolean(newSecret) || (mode === 'edit' && !dirty)}>{busy ? t('experience.saving') : t('common.save')}</Button>
+                <Button type="submit" loading={busy} disabled={Boolean(issued) || (mode === 'edit' && !dirty)}>{busy ? t('experience.saving') : t('common.save')}</Button>
               </div>
             </div>
           ) : null}

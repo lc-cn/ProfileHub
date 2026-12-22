@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { auth } from '@/auth'
 import { localCallbackUrl } from '@/lib/local-callback-url'
-import { authorizeCallbackPath } from '@/lib/oauth2/reauth'
 
 /** 需要当前租户上下文的页面与 API（业务读写区域） */
 function pathNeedsTenant(pathname: string): boolean {
@@ -59,10 +58,10 @@ const withAuth = auth((req) => {
   if (pathname.startsWith('/.well-known') || pathname === '/api/health' || pathname === '/api/cron/logout-notices') {
     return NextResponse.next()
   }
-  // 恢复、注册、重设密码和退出页面供未登录的用户使用；前三者由邮件链接中的一次性凭据保护，退出页自行判断会话
+  // 恢复、注册、重设密码和退出页面供未登录的用户使用；前三者由邮件链接中的一次性凭据保护，退出页和授权出错说明页自行判断会话
   if (
     pathname.startsWith('/docs') || pathname === '/recover/mfa' || pathname === '/register' ||
-    pathname === '/reset-password' || pathname === '/logout'
+    pathname === '/reset-password' || pathname === '/logout' || pathname === '/oauth/problem'
   ) {
     return NextResponse.next()
   }
@@ -80,13 +79,14 @@ const withAuth = auth((req) => {
   const isLogin = pathname === '/login'
   const token = req.auth as AuthToken | null | undefined
 
+  // 授权端点自己处理未登录的情况，先校验请求再让用户登录
+  if (!token?.user && pathname === '/oauth/authorize') return NextResponse.next()
+
   if (!token?.user && !isLogin) {
     const url = req.nextUrl.clone()
     url.pathname = '/login'
     url.search = ''
-    url.searchParams.set('callbackUrl', pathname === '/oauth/authorize'
-      ? authorizeCallbackPath(req.nextUrl.search)
-      : pathname + req.nextUrl.search)
+    url.searchParams.set('callbackUrl', pathname + req.nextUrl.search)
     return NextResponse.redirect(url)
   }
 
