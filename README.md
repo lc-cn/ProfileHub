@@ -83,15 +83,21 @@ pnpm start
 
 监控可探测 `/api/health`：数据库结构、签名密钥和限流 pepper 都可用时返回 200，否则返回 503。
 
-### 升级到包含迁移 010 的版本
+### 部署清单
 
-先备份数据库并执行迁移，再部署新代码；迁移只新增列，旧代码可继续运行。
+**自动完成（Vercel）**：合并到 `main` 后，生产部署会先构建，再运行 `pnpm run db:deploy`，全部成功才切换到新版本。它会：
 
-```bash
-pnpm run db:apply-sql sql/migrations/010_multi_project.sql
-pnpm run tenants:bootstrap           # 预览缺少控制台权限的组织
-pnpm run tenants:bootstrap --apply   # 为这些组织的 owner 补齐权限
-```
+- 执行 `sql/migrations/` 中 010 及以后、尚未执行的迁移，并记录在 `SchemaMigration` 表；空数据库则直接按 `schema.sql` 建表。
+- 为没有控制台权限的旧组织补齐权限，并授予其负责人。
+
+重复部署会跳过已完成的步骤，预览部署不改动数据库。`DATABASE_URL` 与 `DATABASE_AUTH_TOKEN` 须在 Vercel 的生产环境中可用于构建。其他部署方式请在启动新版本前运行 `pnpm run db:deploy`。
+
+**部署后检查**：
+
+- [ ] 打开 `/api/health`，确认返回 200。`RATE_LIMIT_PEPPER` 缺失或格式不对时登录限流不会生效，该接口会返回 503。
+- [ ] 如果部署日志提示有暂停或归档的组织没有平台锁，由平台管理员按下文补锁。
+
+**首次升级到迁移 010 时的注意事项**
 
 迁移前已被平台暂停或归档的组织没有平台锁，owner 仍可自行解除。请由平台管理员查出这些组织，确认后逐个补锁：
 
@@ -108,9 +114,9 @@ UPDATE "Tenant" SET "platformLockedAt" = CURRENT_TIMESTAMP WHERE "id" = '<确认
 UPDATE "User" SET "managedByTenantId" = '<组织 id>' WHERE "id" = '<确认归该组织管理的用户 id>';
 ```
 
-`tenants:bootstrap --apply` 处理完所有组织后，应在后续版本移除“组织没有控制台应用时沿用旧权限规则”的兼容逻辑（`CONSOLE_PERMISSION_SCOPE`）。
+所有组织都补齐控制台权限后，应在后续版本移除“组织没有控制台应用时沿用旧权限规则”的兼容逻辑（`CONSOLE_PERMISSION_SCOPE`）。
 
-部署后确认 `/api/health` 返回 200；`RATE_LIMIT_PEPPER` 缺失或格式不对时登录限流不会生效，该接口会返回 503。项目尚未接入邮件发送，MFA 恢复链接默认也不写入日志，因此丢失第二因子的用户无法自助恢复；请提醒用户保存备份码。
+项目尚未接入邮件发送，MFA 恢复链接默认也不写入日志，因此丢失第二因子的用户无法自助恢复；请提醒用户保存备份码。
 
 部署后可通过 `/docs` 和 `/docs/oauth2` 查看无需登录的接入文档。
 
@@ -135,6 +141,7 @@ UPDATE "User" SET "managedByTenantId" = '<组织 id>' WHERE "id" = '<确认归�
 | `pnpm lint` | ESLint 检查 |
 | `pnpm test` | 单元与协议测试 |
 | `pnpm test:oauth` | OAuth 服务端测试 |
+| `pnpm db:deploy` | 执行未完成的迁移并补齐控制台权限（部署时自动运行） |
 | `pnpm tenants:bootstrap` | 为已有组织补齐控制台权限（默认仅预览） |
 
 核心代码位于 `src/lib/oauth2/`（协议）、`src/lib/data-access.ts`（数据访问）和 `src/app/`（页面与接口）；数据库结构与增量迁移位于 `sql/`。

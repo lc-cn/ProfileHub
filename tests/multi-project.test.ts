@@ -405,21 +405,40 @@ test('health reports readiness without details', async (t) => {
   assert.deepEqual(await failing.json(), { status: 'error', checks: { database: 'ok', oidc: 'error', rateLimit: 'error' } })
 })
 
-test('migration 010 brings an existing database to the current schema', async () => {
-  const old = createClient({ url: ':memory:' })
-  try {
-    const schema = await readFile(new URL('../sql/schema.sql', import.meta.url), 'utf8')
-    await old.executeMultiple(schema.replace(/^ +"(accessPolicy|previousClientSecret\w+|platformLockedAt|managedByTenantId)".*\n/gm, ''))
-    await old.execute(`INSERT INTO "Application" (id,name,code,"tenantId") VALUES ('a','a','a','tenant_default')`)
-    await old.execute(`INSERT INTO "OAuth2Client" (id,"applicationId","clientId","redirectUrisJson") VALUES ('o','a','c','[]')`)
-    const migration = await readFile(new URL('../sql/migrations/010_multi_project.sql', import.meta.url), 'utf8')
-    // 与 scripts/apply-schema-sql.mjs 相同的拆分方式
-    for (const sql of migration.split(';').map((s) => s.trim()).filter(Boolean)) await old.execute(sql)
-    const columns = async (client: Client, table: string) =>
-      (await client.execute(`SELECT name FROM pragma_table_info('${table}') ORDER BY name`)).rows.map((r) => r.name)
-    for (const table of ['OAuth2Client', 'Tenant']) assert.deepEqual(await columns(old, table), await columns(db, table))
-    assert.equal((await old.execute('SELECT "accessPolicy" FROM "OAuth2Client"')).rows[0].accessPolicy, 'anyone')
-  } finally {
-    old.close()
+test('deployment upgrades old, partly migrated and empty databases, and can be repeated', async () => {
+  const { deployDatabase } = await import('../scripts/deploy-db.mjs')
+  const schema = await readFile(new URL('../sql/schema.sql', import.meta.url), 'utf8')
+  const before010 = schema.replace(/^ +"(accessPolicy|previousClientSecret\w+|platformLockedAt|managedByTenantId)".*\n/gm, '')
+  const columns = async (client: Client) => (await client.execute(`SELECT t.name AS t, c.name AS c FROM sqlite_master t, pragma_table_info(t.name) c
+    WHERE t.type = 'table' AND t.name NOT IN ('SchemaMigration','sqlite_sequence') ORDER BY 1, 2`)).rows.map((r) => `${r.t}.${r.c}`)
+  const count = async (client: Client, table: string) => Number((await client.execute(`SELECT COUNT(*) AS n FROM "${table}"`)).rows[0].n)
+  const withDb = async (name: string, run: (client: Client) => Promise<void>) => {
+    const client = createClient({ url: `file:${join(directory, `${name}.db`)}` })
+    try { await run(client) } finally { client.close() }
   }
+
+  await withDb('old', async (old) => {
+    await old.executeMultiple(before010)
+    await old.executeMultiple(`INSERT INTO "User" (id,name,email) VALUES ('owner','Owner','owner@example.test');
+      INSERT INTO "UserTenant" ("userId","tenantId","tenantRole") VALUES ('owner','tenant_default','owner');
+      INSERT INTO "Application" (id,name,code,"tenantId") VALUES ('a','a','a','tenant_default');
+      INSERT INTO "OAuth2Client" (id,"applicationId","clientId","redirectUrisJson") VALUES ('o','a','c','[]');`)
+    await old.execute(`ALTER TABLE "Tenant" ADD COLUMN "platformLockedAt" DATETIME`)
+    await deployDatabase(old, () => {})
+    assert.deepEqual(await columns(old), await columns(db))
+    assert.equal((await old.execute('SELECT "accessPolicy" FROM "OAuth2Client"')).rows[0].accessPolicy, 'anyone')
+    assert.deepEqual([await count(old, 'Permission'), await count(old, 'RolePermission'), await count(old, 'UserRole')], [22, 22, 1])
+    await deployDatabase(old, () => {})
+    assert.deepEqual([await count(old, 'SchemaMigration'), await count(old, 'Application'), await count(old, 'Permission')], [1, 2, 22])
+  })
+  await withDb('empty', async (empty) => {
+    await deployDatabase(empty, () => {})
+    await deployDatabase(empty, () => {})
+    assert.deepEqual(await columns(empty), await columns(db))
+  })
+  await withDb('ancient', async (ancient) => {
+    await ancient.execute('CREATE TABLE "User" ("id" TEXT PRIMARY KEY)')
+    await assert.rejects(deployDatabase(ancient, () => {}), /009/)
+    assert.equal((await ancient.execute(`SELECT 1 FROM sqlite_master WHERE name = 'SchemaMigration'`)).rows.length, 0)
+  })
 })

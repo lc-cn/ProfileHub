@@ -1,4 +1,4 @@
-import type { InArgs, ResultSet } from '@libsql/client'
+import type { Client, InStatement, ResultSet } from '@libsql/client'
 import { PermissionCodes as P, type PermissionCode } from './permission-codes.ts'
 
 /** ProfileHub 控制台自身对应的应用编码；只有它名下的权限码能授予控制台权限。 */
@@ -34,55 +34,77 @@ export const CONSOLE_PERMISSION_CATALOG: CatalogFeature[] = [
   ] },
 ]
 
-type Executor = { execute(stmt: { sql: string; args: InArgs }): Promise<ResultSet> }
+type BatchExecutor = { batch(stmts: InStatement[]): Promise<ResultSet[]> }
 
 /**
  * 为组织补齐控制台应用、权限目录与管理员角色，并把角色授予 `ownerUserId`。幂等，可对已有组织重复执行。
- * 不带路径别名依赖，便于 `scripts/bootstrap-tenants.mjs` 直接复用。
+ * 所有语句一次性提交：逐条往返在远程数据库上容易超出交互式事务的时限。
+ * 不带路径别名依赖，便于部署脚本直接复用。
  */
-export async function bootstrapConsoleForTenant(db: Executor, tenantId: string, ownerUserId: string): Promise<void> {
+export async function bootstrapConsoleForTenant(db: BatchExecutor, tenantId: string, ownerUserId: string): Promise<void> {
   const now = new Date().toISOString()
-  const idOf = async (sql: string, args: string[]) => {
-    const row = (await db.execute({ sql, args })).rows[0]
-    if (!row) throw new Error('控制台权限初始化失败')
-    return String(row.id)
-  }
+  const id = () => crypto.randomUUID()
+  const consoleApp = [tenantId, CONSOLE_APPLICATION_CODE]
+  const codes = CONSOLE_PERMISSION_CATALOG.flatMap((f) => f.permissions.map(([code]) => code))
 
-  await db.execute({
-    sql: `INSERT INTO "Application" ("id","name","code","description","status","tenantId","createdAt","updatedAt")
-          SELECT ?,?,?,?,1,?,?,? WHERE NOT EXISTS (SELECT 1 FROM "Application" WHERE "tenantId" = ? AND "code" = ?)`,
-    args: [crypto.randomUUID(), 'ProfileHub 控制台', CONSOLE_APPLICATION_CODE, '控制台自身的权限目录，请勿删除',
-      tenantId, now, now, tenantId, CONSOLE_APPLICATION_CODE],
+  await db.batch([
+    {
+      sql: `INSERT INTO "Application" ("id","name","code","description","status","tenantId","createdAt","updatedAt")
+            SELECT ?,?,?,?,1,?,?,? WHERE NOT EXISTS (SELECT 1 FROM "Application" WHERE "tenantId" = ? AND "code" = ?)`,
+      args: [id(), 'ProfileHub 控制台', CONSOLE_APPLICATION_CODE, '控制台自身的权限目录，请勿删除', tenantId, now, now, ...consoleApp],
+    },
+    {
+      sql: `INSERT OR IGNORE INTO "Role" ("id","name","description","tenantId","createdAt","updatedAt") VALUES (?,?,?,?,?,?)`,
+      args: [id(), CONSOLE_ADMIN_ROLE_NAME, '拥有本组织的全部控制台权限', tenantId, now, now],
+    },
+    ...CONSOLE_PERMISSION_CATALOG.flatMap((feature) => [
+      {
+        sql: `INSERT OR IGNORE INTO "Feature" ("id","name","code","description","applicationId","createdAt","updatedAt")
+              SELECT ?,?,?,?,"id",?,? FROM "Application" WHERE "tenantId" = ? AND "code" = ?`,
+        args: [id(), feature.name, feature.code, feature.description, now, now, ...consoleApp],
+      },
+      ...feature.permissions.map(([code, name]) => ({
+        sql: `INSERT OR IGNORE INTO "Permission" ("id","name","code","featureId","createdAt","updatedAt")
+              SELECT ?,?,?,f."id",?,? FROM "Feature" f JOIN "Application" a ON a."id" = f."applicationId"
+              WHERE a."tenantId" = ? AND a."code" = ? AND f."code" = ?`,
+        args: [id(), name, code, now, now, ...consoleApp, feature.code],
+      })),
+    ]),
+    {
+      sql: `INSERT OR IGNORE INTO "RolePermission" ("roleId","permissionId","createdAt")
+            SELECT r."id", p."id", ? FROM "Role" r
+            JOIN "Application" a ON a."tenantId" = r."tenantId" AND a."code" = ?
+            JOIN "Feature" f ON f."applicationId" = a."id"
+            JOIN "Permission" p ON p."featureId" = f."id" AND p."code" IN (${codes.map(() => '?').join(',')})
+            WHERE r."tenantId" = ? AND r."name" = ?`,
+      args: [now, CONSOLE_APPLICATION_CODE, ...codes, tenantId, CONSOLE_ADMIN_ROLE_NAME],
+    },
+    {
+      sql: `INSERT OR IGNORE INTO "UserRole" ("userId","roleId","createdAt")
+            SELECT ?, "id", ? FROM "Role" WHERE "tenantId" = ? AND "name" = ?`,
+      args: [ownerUserId, now, tenantId, CONSOLE_ADMIN_ROLE_NAME],
+    },
+  ])
+}
+
+/** 找出还没有控制台应用的组织并补齐；已自行调整过权限的组织不受影响。 */
+export async function bootstrapMissingConsoles(db: Client, opts: { apply: boolean }): Promise<{ id: string; name: string }[]> {
+  const { rows } = await db.execute({
+    sql: `SELECT t."id", t."name", ut."userId" FROM "Tenant" t
+          JOIN "UserTenant" ut ON ut."tenantId" = t."id" AND ut."tenantRole" = 'owner'
+          WHERE NOT EXISTS (SELECT 1 FROM "Application" a WHERE a."tenantId" = t."id" AND a."code" = ?)`,
+    args: [CONSOLE_APPLICATION_CODE],
   })
-  const appId = await idOf(`SELECT "id" FROM "Application" WHERE "tenantId" = ? AND "code" = ?`,
-    [tenantId, CONSOLE_APPLICATION_CODE])
-
-  await db.execute({
-    sql: `INSERT OR IGNORE INTO "Role" ("id","name","description","tenantId","createdAt","updatedAt") VALUES (?,?,?,?,?,?)`,
-    args: [crypto.randomUUID(), CONSOLE_ADMIN_ROLE_NAME, '拥有本组织的全部控制台权限', tenantId, now, now],
-  })
-  const roleId = await idOf(`SELECT "id" FROM "Role" WHERE "tenantId" = ? AND "name" = ?`, [tenantId, CONSOLE_ADMIN_ROLE_NAME])
-
-  for (const feature of CONSOLE_PERMISSION_CATALOG) {
-    await db.execute({
-      sql: `INSERT OR IGNORE INTO "Feature" ("id","name","code","description","applicationId","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?)`,
-      args: [crypto.randomUUID(), feature.name, feature.code, feature.description, appId, now, now],
-    })
-    const featureId = await idOf(`SELECT "id" FROM "Feature" WHERE "applicationId" = ? AND "code" = ?`, [appId, feature.code])
-    for (const [code, name] of feature.permissions) {
-      await db.execute({
-        sql: `INSERT OR IGNORE INTO "Permission" ("id","name","code","featureId","createdAt","updatedAt") VALUES (?,?,?,?,?,?)`,
-        args: [crypto.randomUUID(), name, code, featureId, now, now],
-      })
-      await db.execute({
-        sql: `INSERT OR IGNORE INTO "RolePermission" ("roleId","permissionId","createdAt")
-              SELECT ?, "id", ? FROM "Permission" WHERE "featureId" = ? AND "code" = ?`,
-        args: [roleId, now, featureId, code],
-      })
+  if (opts.apply) {
+    for (const row of rows) {
+      const tx = await db.transaction('write')
+      try {
+        await bootstrapConsoleForTenant(tx, String(row.id), String(row.userId))
+        await tx.commit()
+      } finally {
+        tx.close()
+      }
     }
   }
-  await db.execute({
-    sql: `INSERT OR IGNORE INTO "UserRole" ("userId","roleId","createdAt") VALUES (?,?,?)`,
-    args: [ownerUserId, roleId, now],
-  })
+  return [...new Map(rows.map((r) => [String(r.id), { id: String(r.id), name: String(r.name) }])).values()]
 }

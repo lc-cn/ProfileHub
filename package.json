@@ -3,6 +3,9 @@
   "license": "Apache-2.0",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -12,6 +15,7 @@
     "test": "node --experimental-strip-types --experimental-test-module-mocks --import ./scripts/test-register.mjs --test",
     "seed": "node scripts/seed.mjs",
     "db:apply-sql": "node scripts/apply-schema-sql.mjs",
+    "db:deploy": "node --experimental-strip-types scripts/deploy-db.mjs",
     "tenants:bootstrap": "node --experimental-strip-types scripts/bootstrap-tenants.mjs",
     "vercel:env-diff": "node scripts/compare-vercel-env.mjs",
     "test:oauth": "node --experimental-strip-types --experimental-test-module-mocks --import ./scripts/test-register.mjs --test tests/oauth-server.test.ts",
