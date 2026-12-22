@@ -21,6 +21,7 @@ export default async function LoginPage() {
         accounts={await listBrowserAccounts(await headers())}
         githubEnabled={githubEnabled}
         registerEnabled={registrationOpen() && (githubEnabled || mailConfigured())}
+        resetEnabled={mailConfigured()}
       />
     </Suspense>
   )

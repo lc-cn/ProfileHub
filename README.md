@@ -59,7 +59,7 @@ RATE_LIMIT_PEPPER=replace-with-another-64-hex-characters
 
 | 变量 | 作用 |
 | --- | --- |
-| `SMTP_HOST`、`SMTP_PORT`、`SMTP_SECURE`、`SMTP_USER`、`SMTP_PASS`、`SMTP_FROM` | 发送注册、邮箱验证和两步验证恢复邮件。`SMTP_HOST` 与 `SMTP_FROM` 必填；端口用 `587`（默认）或 `465`，Vercel 不允许连接 `25`。连接必须支持 TLS |
+| `SMTP_HOST`、`SMTP_PORT`、`SMTP_SECURE`、`SMTP_USER`、`SMTP_PASS`、`SMTP_FROM` | 发送注册、邮箱验证、重设密码和两步验证恢复邮件。`SMTP_HOST` 与 `SMTP_FROM` 必填；端口用 `587`（默认）或 `465`，Vercel 不允许连接 `25`。连接必须支持 TLS |
 | `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET` | GitHub 登录。在 GitHub 新建 OAuth App，回调地址填 `<NEXTAUTH_URL>/api/auth/github/callback` |
 | `REGISTRATION_OPEN` | 设为 `false` 关闭自助注册，包括 GitHub 首次登录建账号；已有账号照常登录。默认开放 |
 | `ALLOW_SELF_SERVICE_TENANT_CREATE` | 设为 `true` 允许任何人新建组织，设为 `false` 全部禁止。默认只有平台管理员可以 |

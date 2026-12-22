@@ -29,10 +29,11 @@ function urlErrorKey(code: string): string {
   return code in zh.githubErrors ? `githubErrors.${code}` : 'login.errorGeneric'
 }
 
-export function LoginForm({ accounts, githubEnabled, registerEnabled }: {
+export function LoginForm({ accounts, githubEnabled, registerEnabled, resetEnabled }: {
   accounts: BrowserAccount[]
   githubEnabled: boolean
   registerEnabled: boolean
+  resetEnabled: boolean
 }) {
   const { t } = useI18n()
   const errorText = useErrorText()
@@ -183,6 +184,16 @@ export function LoginForm({ accounts, githubEnabled, registerEnabled }: {
               )}
             </Field>
             <Button type="submit" className="w-full" loading={busy}>{t(busy ? 'login.signingIn' : 'login.signIn')}</Button>
+            {resetEnabled ? (
+              <p className="text-center text-sm">
+                <Link
+                  href={searchParams.get('callbackUrl') ? `/reset-password?callbackUrl=${encodeURIComponent(searchParams.get('callbackUrl')!)}` : '/reset-password'}
+                  className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                >
+                  {t('resetPassword.link')}
+                </Link>
+              </p>
+            ) : null}
           </form>
         </TabsContent>
         <TabsContent value="passkey" className="mt-5">
