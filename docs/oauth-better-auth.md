@@ -64,7 +64,7 @@ JWKS 响应允许缓存 1 小时，因此先发布新公钥，再切换签名：
 
 | 选项 | 行为 |
 | --- | --- |
-| 谁可以登录 | 默认所有 ProfileHub 用户。设为“仅本组织成员”后，其他用户授权时回跳 `error=access_denied`；成员被移出后，下一次刷新返回 `invalid_grant`。设为“仅已分配角色的人”（`role_assigned`）后，只有在本应用单独分配过角色的人能登录，默认角色不算；收回全部角色或角色到期后，刷新、UserInfo 和自省立即失效。 |
+| 谁可以登录 | 默认所有 ProfileHub 用户。设为“仅本组织成员”后，其他用户会看到原因并可以换账号，取消后回跳 `error=access_denied`；成员被移出后，下一次刷新返回 `invalid_grant`。设为“仅已分配角色的人”（`role_assigned`）后，只有在本应用单独分配过角色的人能登录，默认角色不算；收回全部角色或角色到期后，刷新、UserInfo 和自省立即失效。 |
 | 启用 / 停用应用 | 停用后立即停止授权、换令牌和刷新，UserInfo 与自省也不再接受已签发的令牌。重新启用后，未过期的刷新令牌可继续使用。已签发的 JWT 若由下游自行验签，仍有效到过期。 |
 | `permissions` scope | 可选。UserInfo 和自省返回 `permissions`（用户在**本应用**下的权限码）、`roles`（在本应用中的角色名）与 `role_codes`（对应的角色编码）。`roles` 也包含没有任何权限的角色。没有在本应用单独分配角色的人，按应用的默认角色返回；没有默认角色时三个数组都为空。应用的权限清单不再声明而被停用的权限不返回（见 `docs/permission-manifest.md`）。角色名可能被改，不能按 `roles` 授权，请用 `role_codes` 或 `permissions`；两个数组各自排序，不按位置对应。不写入 ID Token，重新读取 UserInfo 即得到最新值。 |
 | 停用通知地址 | 可选。账号被停用或删除后立即通知应用，见[停用与删除账号的通知](#停用与删除账号的通知)。 |
@@ -76,6 +76,17 @@ JWKS 响应允许缓存 1 小时，因此先发布新公钥，再切换签名：
 - `OIDC_EXTRA_REDIRECT_URIS`、`OIDC_EXTRA_POST_LOGOUT_REDIRECT_URIS` 中的条目请写成 `client_id|uri`，只对该客户端生效。不带前缀的旧写法对所有客户端生效，接入多个项目时应避免使用。
 - 浏览器内的公开客户端（PKCE）可以跨域访问 Discovery、JWKS、Token、UserInfo 和 Revoke 端点。
 - 同一客户端从同一地址连续认证失败 30 次后，Token 等端点返回 429 和 `Retry-After`，最长 10 分钟。
+
+### 接入链接
+
+业务应用可以给管理员一个链接，省去逐项抄写。管理员登录 ProfileHub 后打开，创建应用和“接入参数”页会预先填好，核对后保存：
+
+```text
+<ProfileHub>/applications/new?client_name=示例&code=example&redirect_uri=https://app.example.com/auth/callback&post_logout_redirect_uri=https://app.example.com/&scope=openid profile email permissions
+```
+
+- 参数值需要 URL 编码。可用参数：`client_name`、`code`、`redirect_uri`（可重复）、`post_logout_redirect_uri`（可重复）、`backchannel_logout_uri`、`client_uri`、`logo_uri`、`policy_uri`、`tos_uri`、`scope`、`token_endpoint_auth_method=none`（没有后端的公开客户端）。其他参数忽略。
+- 链接只预填，不会自动保存，也不能改动已有的接入配置。“谁可以登录”不能由链接指定。不要把 Secret 放进链接。
 
 ## 停用与删除账号的通知
 
@@ -191,6 +202,9 @@ export const auth = betterAuth({
 - `/oauth/revoke` 要求客户端身份且只处理该客户端的 Refresh Token 及后续轮换令牌。JWT Access Token 不支持即时吊销；显式 `token_type_hint=access_token` 返回 unsupported_token_type，已签发 Access Token 仍可使用到过期。
 - `/oauth/introspect` 仅允许机密客户端检查自己的 Token；禁用用户的 Token 返回 inactive。
 - `/oauth/logout` 支持 client_id 或已验证的 id_token_hint（允许过期的有效签名 ID Token），校验登记回调后进入 `/logout` 确认页（未登录时直接回跳）。同一浏览器登录了多个账号时，默认退出 id_token_hint 里的账号，因此建议带上它；用户也可以选择退出全部账号。清除会话后经本站签名票据回调再回到外站并返回 state；不传回调仍会登出。登出不吊销现有 OAuth Token，也不清除其他 RP 的本地会话。
+- 授权端点先校验请求再引导登录。回调地址未登记、Client ID 不存在或参数不完整时，**不会跳转到请求里的地址**：浏览器进入 `/oauth/problem` 说明页，其他调用方得到 JSON 400。说明页只对能查看该应用接入参数的人显示已登记的地址和不同之处，改好后可从该页继续登录。
+- 带 `prompt=create` 时直接打开注册页，邮箱验证或 GitHub 注册完成后回到原来的授权请求；注册没有开放时按普通登录处理。只有 Discovery 的 `prompt_values_supported` 含 `create` 时才应显示注册入口。邮件链接 30 分钟内有效，下游保存 `state` 的时间应更长。
+- 当前账号不在允许登录的范围内时，先在同意页说明原因并允许换账号；用户取消后才以 `error=access_denied` 回跳。
 - 支持交互式 consent。prompt=none 返回 consent_required；非 query response_mode 明确拒绝。
 - 同一浏览器可以同时登录多个 ProfileHub 账号。授权时用户在同意页确认或更换账号，`max_age`、`prompt=login` 按所选账号各自的登录时间判断。带 `prompt=select_account` 时，即使只登录了一个账号也会提供“使用其他账号”。下游不需要改动，但**不能假定同一浏览器两次授权得到相同的 `sub`**，绑定、重新验证身份时都要核对。
 - 要求重新验证时，ProfileHub 先列出这个浏览器里已登录的账号，用户选一个，再只验证这个账号（通行密钥、密码、GitHub；开启两步验证的账号用通行密钥、动态码或备份码），不用重新填邮箱。带 `max_age` 时，时限内验证过的账号选中后直接通过；带 `prompt=login` 时每次都要验证。可带 `login_hint=<sub>`，让对应的账号排在最前并标明应用正在使用；它登录着但不是当前账号时，会先让用户选一次。`login_hint` 只影响显示，下游仍须核对 `sub`。

@@ -1,4 +1,5 @@
 import type { OAuth2ClientAdminDto } from '@/lib/oauth2/client-admin'
+import type { ConnectPrefill } from '@/lib/oauth2/connect-link'
 
 /** 与 API / 管理端 DTO 一致 */
 export type OAuth2ClientDto = OAuth2ClientAdminDto
@@ -33,13 +34,13 @@ export function defaultFormState(): OAuth2ClientFormState {
   return {
     name: '',
     clientId: '',
-    redirectLines: 'http://localhost:5173/oauth/callback',
+    redirectLines: '',
     postLogoutLines: '',
     backchannelLogoutUri: '',
     scopeProfile: true,
     scopeEmail: true,
     scopeOffline: true,
-    scopePermissions: false,
+    scopePermissions: true,
     accessPolicy: 'anyone',
     grantRefreshToken: true,
     accessTokenTtlSeconds: 3600,
@@ -54,6 +55,30 @@ export function defaultFormState(): OAuth2ClientFormState {
     clientSecret: '',
     regenerateSecret: false,
     secretGraceHours: 0,
+  }
+}
+
+/** 首次配置时的初始内容：接入链接写明的用链接里的，其余用默认值 */
+export function initialFormState(name: string, prefill: ConnectPrefill | null | undefined): OAuth2ClientFormState {
+  const base = { ...defaultFormState(), name }
+  if (!prefill) return base
+  const { scopes, ...rest } = prefill
+  const has = (scope: string, fallback: boolean) => scopes?.includes(scope) ?? fallback
+  return {
+    ...base,
+    redirectLines: rest.redirectLines,
+    postLogoutLines: rest.postLogoutLines,
+    backchannelLogoutUri: rest.backchannelLogoutUri,
+    clientUri: rest.clientUri,
+    logoUrl: rest.logoUrl,
+    policyUri: rest.policyUri,
+    tosUri: rest.tosUri,
+    confidential: rest.confidential,
+    scopeProfile: has('profile', base.scopeProfile),
+    scopeEmail: has('email', base.scopeEmail),
+    scopePermissions: has('permissions', base.scopePermissions),
+    scopeOffline: has('offline_access', base.scopeOffline),
+    grantRefreshToken: has('offline_access', base.grantRefreshToken),
   }
 }
 

@@ -23,6 +23,7 @@ import { zh } from '@/i18n/messages/zh'
 import type { ConfirmableAccount } from '@/lib/account-confirm'
 import type { BrowserAccount } from '@/lib/browser-accounts'
 import { localCallbackUrl } from '@/lib/local-callback-url'
+import type { LoginApplication } from '@/lib/oauth2/login-application'
 import { requestJson, RequestError } from '@/lib/request-json'
 
 function urlErrorKey(code: string): string {
@@ -31,13 +32,14 @@ function urlErrorKey(code: string): string {
   return code in zh.githubErrors ? `githubErrors.${code}` : 'login.errorGeneric'
 }
 
-export function LoginForm({ accounts, confirmable, githubEnabled, registerEnabled, resetEnabled }: {
+export function LoginForm({ accounts, confirmable, githubEnabled, registerEnabled, resetEnabled, application }: {
   accounts: BrowserAccount[]
   /** 应用要求重新验证时可选的账号 */
   confirmable: ConfirmableAccount[]
   githubEnabled: boolean
   registerEnabled: boolean
   resetEnabled: boolean
+  application: LoginApplication | null
 }) {
   const { t } = useI18n()
   const errorText = useErrorText()
@@ -72,7 +74,7 @@ export function LoginForm({ accounts, confirmable, githubEnabled, registerEnable
         redirect: false,
       })
       if (res?.error) {
-        setError(t(res.code === 'too_many_attempts' ? 'login.errorTooMany' : 'login.errorCredentials'))
+        setError(t(res.code === 'too_many_attempts' ? 'login.errorTooMany' : githubEnabled ? 'login.errorCredentialsGithub' : 'login.errorCredentials'))
       } else if (res?.url) {
         window.location.href = res.url
         return
@@ -128,6 +130,7 @@ export function LoginForm({ accounts, confirmable, githubEnabled, registerEnable
   if (confirming) {
     return (
       <ConfirmAccount
+        application={application}
         account={confirming}
         callbackUrl={localCallbackUrl(searchParams.get('callbackUrl'), window.location.origin)}
         onBack={() => setConfirming(undefined)}
@@ -142,7 +145,7 @@ export function LoginForm({ accounts, confirmable, githubEnabled, registerEnable
 
   if (choosing) {
     return (
-      <AuthFrame title={t(reauth ? 'confirmAccount.choose' : 'accounts.choose')} description={t(reauth ? 'confirmAccount.chooseDescription' : 'accounts.chooseDescription')}>
+      <AuthFrame application={application} title={t(reauth ? 'confirmAccount.choose' : 'accounts.choose')} description={t(reauth ? 'confirmAccount.chooseDescription' : 'accounts.chooseDescription')}>
         <div className="space-y-4">
           <FormAlert>{account.error || (reauth ? shownError : '')}</FormAlert>
           <AccountList
@@ -170,9 +173,11 @@ export function LoginForm({ accounts, confirmable, githubEnabled, registerEnable
 
   return (
     <AuthFrame
+      application={application}
       title={t(add ? 'accounts.add' : 'login.title')}
-      description={t(reauth ? 'login.reauth' : add ? 'accounts.addDescription' : 'nav.tagline')}
-      footer={
+      description={t(reauth ? 'login.reauth' : add ? 'accounts.addDescription' : application ? 'login.withProfileHub' : 'nav.tagline', { app: application?.name ?? '' })}
+      // 从应用进来的人是来登录的，不向他们推荐接入文档
+      footer={application ? undefined :
         <Link href="/docs" data-tone="coral" className="soft-card app-card-link flex items-center gap-4 p-4">
           <span className="app-tone-tile size-10"><BookOpen className="size-5" aria-hidden /></span>
           <span className="min-w-0 flex-1">

@@ -6,7 +6,7 @@ import { getServerAuthSession } from '@/lib/session'
 import { clampAuthorizationCodeTtlMinutes, insertAuthorizationCode } from '@/lib/oauth2/store'
 import { tokenIssuanceDenied } from '@/lib/oauth2/client-access'
 import { reauthLoginUrl, reauthRequired } from '@/lib/oauth2/reauth'
-import { oauthErrRedirect, validateAuthorizeSearchParams } from '@/lib/oauth2/validate-authorize'
+import { authorizeFailure, oauthErrRedirect, validateAuthorizeSearchParams } from '@/lib/oauth2/validate-authorize'
 
 /**
  * 用户同意 / 拒绝授权后签发授权码（RFC 6749）。
@@ -40,16 +40,14 @@ export async function POST(req: NextRequest) {
   }
 
   const validated = await validateAuthorizeSearchParams(sp)
-  if (!validated.ok) return validated.response
+  if (!validated.ok) return authorizeFailure(req, sp, validated)
 
   const { client, redirectUri, scope, state, codeChallenge, codeChallengeMethod, nonce, reauth } = validated.data
 
   const session = await getServerAuthSession()
-  if (!session?.user?.id) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-  }
-  if (session.mfaPending) {
-    return NextResponse.json({ error: 'mfa_required' }, { status: 403 })
+  // 同意页打开期间会话可能已失效：回到授权端点，由它引导登录或两步验证，再重新确认
+  if (!session?.user?.id || session.mfaPending) {
+    return NextResponse.redirect(new URL(`/oauth/authorize?${sp}`, getOAuthIssuer()), 303)
   }
 
   if (action === 'deny') {

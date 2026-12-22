@@ -45,6 +45,20 @@ export function selectAccountRequested(sp: URLSearchParams): boolean {
   return (sp.get('prompt') ?? '').split(/\s+/).includes('select_account')
 }
 
+/** 下游要求直接打开注册页（`prompt=create`） */
+export function registrationRequested(sp: URLSearchParams): boolean {
+  return (sp.get('prompt') ?? '').split(/\s+/).includes('create')
+}
+
+/** 去掉 `prompt=create`：注册只引导一次，回来后按普通授权继续 */
+export function withoutRegistration(search: string): string {
+  const sp = new URLSearchParams(search)
+  const rest = (sp.get('prompt') ?? '').split(/\s+/).filter((p) => p && p !== 'create')
+  if (rest.length > 0) sp.set('prompt', rest.join(' '))
+  else sp.delete('prompt')
+  return sp.toString()
+}
+
 /** 登录完成后回到授权端点的地址，带上本次要求登录的时间。 */
 export function authorizeCallbackPath(search: string): string {
   const sp = new URLSearchParams(search)

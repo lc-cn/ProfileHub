@@ -1,6 +1,7 @@
 import { headers } from 'next/headers'
+import { redirect } from 'next/navigation'
 import { auth } from '@/auth'
-import { ConsentInvalid, ConsentView } from '@/components/oauth/consent-view'
+import { ConsentView } from '@/components/oauth/consent-view'
 import { listBrowserAccounts } from '@/lib/browser-accounts'
 import { userMayAccessClient } from '@/lib/oauth2/client-access'
 import { authorizeCallbackPath, selectAccountRequested } from '@/lib/oauth2/reauth'
@@ -18,9 +19,8 @@ export default async function OAuthConsentPage({ searchParams }: { searchParams:
   }
 
   const validated = await validateAuthorizeSearchParams(sp)
-  if (!validated.ok) {
-    return <ConsentInvalid />
-  }
+  // 由授权端点说明原因，或带着错误回到应用
+  if (!validated.ok) redirect(`/oauth/authorize?${sp}`)
 
   const { client, clientId, redirectUri, scope, state, codeChallenge, codeChallengeMethod, nonce, responseType } =
     validated.data
@@ -47,5 +47,5 @@ export default async function OAuthConsentPage({ searchParams }: { searchParams:
   return <ConsentView logoUri={row?.logoUrl} applicationName={appName}
     account={{ id: userId, label: session?.user?.email || session?.user?.name || '' }}
     accounts={await listBrowserAccounts(await headers())} allowed={!!userId && (await userMayAccessClient(client, userId))}
-    choose={selectAccountRequested(sp)} addAccountUrl={addAccountUrl} redirectUri={redirectUri} fields={fields} links={links} />
+    accessPolicy={client.accessPolicy} choose={selectAccountRequested(sp)} addAccountUrl={addAccountUrl} redirectUri={redirectUri} fields={fields} links={links} />
 }

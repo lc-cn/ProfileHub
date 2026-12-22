@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, type NextRequest } from 'next/server'
 import { getOAuthIssuer } from '@/lib/oauth2/issuer'
 import { parseReauthRequest, type ReauthRequest } from '@/lib/oauth2/reauth'
 import { oauthAuthorizeRedirectUriAllowlist } from '@/lib/oauth2/redirect-allowlist-env'
@@ -21,6 +21,19 @@ export function oauthErrRedirect(redirectUri: string, error: string, desc: strin
   return NextResponse.redirect(u, 303)
 }
 
+/** 不能回跳应用的错误：回调地址没有核对通过，只能留在本站说明 */
+export type AuthorizeProblem = { code: 'incomplete' | 'unknown_client' | 'redirect_uri' | 'server_error'; client?: OAuth2ClientRow }
+
+/** 浏览器打开时转到说明页，其他调用方仍得到 JSON。说明页会重新校验同一组参数。 */
+export function authorizeFailure(
+  req: NextRequest, sp: URLSearchParams, failure: { response: NextResponse; problem?: AuthorizeProblem }
+): NextResponse {
+  if (!failure.problem || !req.headers.get('accept')?.includes('text/html')) return failure.response
+  const page = new URL('/oauth/problem', req.nextUrl.origin)
+  page.search = sp.toString()
+  return NextResponse.redirect(page, 303)
+}
+
 export type AuthorizeValidated = {
   client: OAuth2ClientRow
   responseType: string
@@ -40,10 +53,12 @@ export type AuthorizeValidated = {
  */
 export async function validateAuthorizeSearchParams(sp: URLSearchParams): Promise<
   | { ok: true; data: AuthorizeValidated }
-  | { ok: false; response: NextResponse }
+  | { ok: false; response: NextResponse; problem?: AuthorizeProblem }
 > {
   for (const key of sp.keys()) {
-    if (sp.getAll(key).length > 1) return { ok: false, response: NextResponse.json({ error: 'invalid_request' }, { status: 400 }) }
+    if (sp.getAll(key).length > 1) {
+      return { ok: false, problem: { code: 'incomplete' }, response: NextResponse.json({ error: 'invalid_request' }, { status: 400 }) }
+    }
   }
   const responseType = sp.get('response_type')
   const clientId = sp.get('client_id')
@@ -55,11 +70,12 @@ export async function validateAuthorizeSearchParams(sp: URLSearchParams): Promis
   const nonce = sp.get('nonce')
 
   if (responseType !== 'code') {
-    return { ok: false, response: NextResponse.json({ error: 'unsupported_response_type' }, { status: 400 }) }
+    return { ok: false, problem: { code: 'incomplete' }, response: NextResponse.json({ error: 'unsupported_response_type' }, { status: 400 }) }
   }
   if (!clientId || !redirectUri) {
     return {
       ok: false,
+      problem: { code: 'incomplete' },
       response: NextResponse.json(
         { error: 'invalid_request', error_description: '缺少 client_id 或 redirect_uri' },
         { status: 400 }
@@ -71,16 +87,17 @@ export async function validateAuthorizeSearchParams(sp: URLSearchParams): Promis
   try {
     client = await getOAuth2ClientByClientId(clientId)
   } catch {
-    return { ok: false, response: NextResponse.json({ error: 'server_error' }, { status: 500 }) }
+    return { ok: false, problem: { code: 'server_error' }, response: NextResponse.json({ error: 'server_error' }, { status: 500 }) }
   }
   if (!client) {
-    return { ok: false, response: NextResponse.json({ error: 'invalid_client' }, { status: 400 }) }
+    return { ok: false, problem: { code: 'unknown_client' }, response: NextResponse.json({ error: 'invalid_client' }, { status: 400 }) }
   }
 
   const uris = oauthAuthorizeRedirectUriAllowlist(parseRedirectUris(client.redirectUrisJson), client.clientId)
   if (!redirectUriAllowed(redirectUri, uris)) {
     return {
       ok: false,
+      problem: { code: 'redirect_uri', client },
       response: NextResponse.json(
         { error: 'invalid_request', error_description: 'redirect_uri 未在客户端登记白名单内' },
         { status: 400 }
@@ -93,7 +110,12 @@ export async function validateAuthorizeSearchParams(sp: URLSearchParams): Promis
   }
 
   if (!scopesAllowed(scopeRaw, client.allowedScopes)) {
-    return { ok: false, response: oauthErrRedirect(redirectUri, 'invalid_scope', '请求的 scope 超出客户端允许范围', state) }
+    const missing = scopeRaw.split(/\s+/).filter((scope) => !scopesAllowed(scope, client.allowedScopes))
+    return {
+      ok: false,
+      response: oauthErrRedirect(redirectUri, 'invalid_scope',
+        `应用没有获准读取：${missing.join(' ').slice(0, 200)}。请在 ProfileHub 的应用“接入参数”里勾选“允许读取的信息”`, state),
+    }
   }
 
   if (!clientAllowsGrant(client, 'authorization_code')) {
@@ -122,8 +144,8 @@ export async function validateAuthorizeSearchParams(sp: URLSearchParams): Promis
   if (prompt === 'none') {
     return { ok: false, response: oauthErrRedirect(redirectUri, 'consent_required', '需要交互确认授权', state) }
   }
-  if (prompt && !prompt.split(/\s+/).every((p) => p === 'consent' || p === 'login' || p === 'select_account')) {
-    return { ok: false, response: oauthErrRedirect(redirectUri, 'invalid_request', '目前仅支持 login / select_account / consent / none prompt', state) }
+  if (prompt && !prompt.split(/\s+/).every((p) => p === 'consent' || p === 'login' || p === 'select_account' || p === 'create')) {
+    return { ok: false, response: oauthErrRedirect(redirectUri, 'invalid_request', '目前仅支持 login / select_account / consent / create / none prompt', state) }
   }
   const reauth = parseReauthRequest(sp)
   if (!reauth) {

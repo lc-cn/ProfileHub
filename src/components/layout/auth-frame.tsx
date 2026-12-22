@@ -3,15 +3,19 @@
 import type { ReactNode } from 'react'
 import { BrandMark } from '@/components/layout/brand-mark'
 import { Preferences } from '@/components/layout/preferences'
+import { ApplicationStrip } from '@/components/oauth/application-mark'
 import { useI18n } from '@/i18n/context'
+import type { LoginApplication } from '@/lib/oauth2/login-application'
 import { cn } from '@/lib/utils'
 
 /** 登录、验证、授权等控制台外页面的统一外框 */
-export function AuthFrame({ title, description, children, footer, wide = false }: {
+export function AuthFrame({ title, description, children, footer, application, wide = false }: {
   title: ReactNode
   description?: ReactNode
   children: ReactNode
   footer?: ReactNode
+  /** 从哪个应用进来登录 */
+  application?: LoginApplication | null
   wide?: boolean
 }) {
   const { t } = useI18n()
@@ -26,6 +30,7 @@ export function AuthFrame({ title, description, children, footer, wide = false }
       </header>
       <main className={cn('mx-auto flex w-full flex-1 flex-col justify-center gap-6 px-4 pb-16 pt-4', wide ? 'max-w-xl' : 'max-w-md')}>
         <div className="glass glass-strong rounded-3xl p-5 sm:p-8">
+          {application ? <ApplicationStrip application={application} /> : null}
           <h1 className="break-words text-2xl font-semibold leading-8">{title}</h1>
           {description ? <p className="mt-1.5 text-sm leading-[1.375rem] text-muted-foreground">{description}</p> : null}
           <div className="mt-6">{children}</div>

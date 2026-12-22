@@ -61,6 +61,7 @@ const jwt = await import('../src/lib/oauth2/jwt-as.ts')
 const data = await import('../src/lib/data-access.ts')
 const security = await import('../src/lib/security-data-access.ts')
 const { failureLimitExceeded, passwordFailureLimits, recordFailure } = await import('../src/lib/failure-limit.ts')
+const { loginApplication } = await import('../src/lib/oauth2/login-application.ts')
 const { redirectUriProblem } = await import('../src/lib/oauth2/client-uris.ts')
 const { sealSecret } = await import('../src/lib/secrets-aead.ts')
 const { default: otplib } = await import('otplib')
@@ -337,8 +338,9 @@ test('disabling an application stops authorization, exchange, refresh and existi
 test('member-only applications reject outsiders and cut off removed members', async () => {
   const p = await createProject('members', { accessPolicy: 'tenant_members' })
   as('bob')
-  assert.equal(errorOf(await authorize(new NextRequest(`${issuer}/oauth/authorize?${new URLSearchParams(authorizeParams(p))}`))), 'access_denied')
-  assert.equal(errorOf(await approve(p)), 'access_denied')
+  const shown = await authorize(new NextRequest(`${issuer}/oauth/authorize?${new URLSearchParams(authorizeParams(p))}`))
+  assert.equal(new URL(shown.headers.get('location')!).pathname, '/oauth/consent', '先到同意页说明原因，可以换账号')
+  assert.equal(errorOf(await approve(p)), 'access_denied', '提交同意仍被拒绝')
   await q(`INSERT INTO "UserTenant" ("userId","tenantId","tenantRole") VALUES ('bob',?,'member'),('bob','tenant_default','member')`, [p.tenantId])
   const tokens = await login(p, 'bob')
   await data.removeUserFromTenant(p.tenantId, 'bob')
@@ -923,7 +925,7 @@ test('applications can admit only people who were given a role', async () => {
   const s = await createShop('assigned', { accessPolicy: 'role_assigned' })
   const attempt = async (userId: string) => {
     as(userId)
-    return errorOf(await authorize(new NextRequest(`${issuer}/oauth/authorize?${new URLSearchParams(authorizeParams(s))}`)))
+    return errorOf(await approve(s))
   }
   assert.deepEqual([await attempt('alice'), await attempt('dave')], ['access_denied', 'access_denied'], '默认角色和成员身份都不算')
   assert.equal(errorOf(await approve(s)), 'access_denied')
@@ -1182,4 +1184,73 @@ test('access queries answer who holds a permission and why someone does or does 
   assert.equal((await who('nope')).status, 404)
   as('bob', s.tenantId)
   assert.deepEqual([(await who('read')).status, await access('bob')], [403, 403])
+})
+
+test('sign-in problems are explained before the user signs in', async () => {
+  const p = await createProject('problem')
+  session = null
+  const visit = (params: Record<string, string>, accept = 'text/html') =>
+    authorize(new NextRequest(`${issuer}/oauth/authorize?${new URLSearchParams(params)}`, { headers: { accept } }))
+  const good = authorizeParams(p)
+  const evil = { ...good, redirect_uri: 'https://evil.example.test/cb' }
+
+  const page = await visit(evil)
+  const target = new URL(page.headers.get('location')!)
+  assert.deepEqual([page.status, target.origin, target.pathname], [303, issuer, '/oauth/problem'], '未登记的地址只在本站说明，不跳过去')
+  const api = await visit(evil, 'application/json')
+  assert.deepEqual([api.status, api.headers.get('location')], [400, null])
+  assert.equal(new URL((await visit({ ...good, client_id: 'missing' })).headers.get('location')!).pathname, '/oauth/problem')
+
+  const login = new URL((await visit({ ...good, prompt: 'login' })).headers.get('location')!)
+  const callback = new URL(login.searchParams.get('callbackUrl')!, issuer)
+  assert.deepEqual([login.pathname, callback.pathname, callback.searchParams.get('prompt')], ['/login', '/oauth/authorize', 'login'])
+  assert.ok(Math.abs(Number(callback.searchParams.get('login_after')) - Date.now() / 1000) < 5, '首次登录后不应再要求登录一次')
+
+  const scope = await visit({ ...good, scope: 'openid profile email' })
+  assert.equal(errorOf(scope), 'invalid_scope')
+  const reason = new URL(scope.headers.get('location')!).searchParams.get('error_description')!
+  assert.ok(reason.includes('profile') && !reason.includes('email'), '只列出没有勾选的那几项')
+})
+
+test('an expired session on the consent page leads back to sign-in and issues no code', async () => {
+  const p = await createProject('expired-consent')
+  session = null
+  const res = await approve(p)
+  const target = new URL(res.headers.get('location')!)
+  assert.deepEqual([res.status, target.origin, target.pathname, target.searchParams.get('code')], [303, issuer, '/oauth/authorize', null])
+  as('bob', null, { mfaPending: true })
+  assert.equal(new URL((await approve(p)).headers.get('location')!).pathname, '/oauth/authorize')
+})
+
+test('prompt=create opens registration once, then resumes the same authorization', async () => {
+  const p = await createProject('create')
+  const visit = (prompt: string) => authorize(new NextRequest(`${issuer}/oauth/authorize?${new URLSearchParams({ ...authorizeParams(p), prompt })}`))
+  session = null
+  assert.equal(new URL((await visit('create')).headers.get('location')!).pathname, '/oauth/authorize', '没有可用的注册方式时按普通登录处理')
+  Object.assign(process.env, { GITHUB_CLIENT_ID: 'x', GITHUB_CLIENT_SECRET: 'y' })
+  try {
+    for (const signedIn of [false, true]) {
+      if (signedIn) as('bob')
+      else session = null
+      const register = new URL((await visit('create')).headers.get('location')!)
+      const back = new URL(register.searchParams.get('callbackUrl')!, issuer)
+      assert.deepEqual([register.origin, register.pathname, back.pathname], [issuer, '/register', '/oauth/authorize'])
+      assert.deepEqual([back.searchParams.has('prompt'), back.searchParams.get('state'), back.searchParams.get('redirect_uri')], [false, 's', redirectUri])
+    }
+    const both = new URL((await visit('create select_account')).headers.get('location')!)
+    assert.equal(new URL(both.searchParams.get('callbackUrl')!, issuer).searchParams.get('prompt'), 'select_account')
+  } finally {
+    delete process.env.GITHUB_CLIENT_ID
+    delete process.env.GITHUB_CLIENT_SECRET
+  }
+})
+
+test('the sign-in page names an application only for a fully valid request', async () => {
+  const p = await createProject('context')
+  const path = (extra: object = {}, base = '/oauth/authorize') => `${base}?${new URLSearchParams({ ...authorizeParams(p), ...extra })}`
+  assert.deepEqual(await loginApplication(path()), { name: 'Shop', logoUrl: null, host: 'shop.example.test' })
+  for (const callback of [null, '/profile', path({ redirect_uri: 'https://evil.example.test/cb' }), path({ client_id: 'missing' }),
+    `https://evil.example.test${path()}`, path({}, '/profile')]) {
+    assert.equal(await loginApplication(callback), null, String(callback))
+  }
 })

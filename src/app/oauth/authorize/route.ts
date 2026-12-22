@@ -1,18 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerAuthSession } from '@/lib/session'
 import { listBrowserAccounts } from '@/lib/browser-accounts'
-import { userMayAccessClient } from '@/lib/oauth2/client-access'
-import { authorizeCallbackPath, matchesLoginHint, reauthLoginUrl, reauthRequired, selectAccountRequested } from '@/lib/oauth2/reauth'
-import { oauthErrRedirect, validateAuthorizeSearchParams } from '@/lib/oauth2/validate-authorize'
+import { registrationAvailable } from '@/lib/registration'
+import { authorizeCallbackPath, matchesLoginHint, reauthLoginUrl, reauthRequired, registrationRequested, withoutRegistration } from '@/lib/oauth2/reauth'
+import { authorizeFailure, validateAuthorizeSearchParams } from '@/lib/oauth2/validate-authorize'
 
 /**
  * OAuth2 授权端点（授权码模式）。
- * 已登录用户进入同意页；未登录由中间件重定向到登录后再回到本端点。
+ * 已登录用户进入同意页；先校验请求，再让未登录的用户去登录，避免登录完才发现应用配置有误。
  * @see RFC 6749 §4.1.1
  */
 export async function GET(req: NextRequest) {
   const validated = await validateAuthorizeSearchParams(req.nextUrl.searchParams)
-  if (!validated.ok) return validated.response
+  if (!validated.ok) return authorizeFailure(req, req.nextUrl.searchParams, validated)
+
+  if (registrationRequested(req.nextUrl.searchParams)) {
+    const search = withoutRegistration(req.nextUrl.search)
+    // 注册没有开放时按普通登录处理
+    const next = new URL(registrationAvailable() ? '/register' : `/oauth/authorize?${search}`, req.nextUrl.origin)
+    if (next.pathname === '/register') next.searchParams.set('callbackUrl', authorizeCallbackPath(search))
+    return NextResponse.redirect(next)
+  }
 
   const session = await getServerAuthSession()
   if (!session?.user?.id) {
@@ -26,7 +34,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.redirect(mfa)
   }
 
-  const { client, redirectUri, state, reauth } = validated.data
+  const { reauth } = validated.data
   if (reauthRequired(reauth, session.authTime)) {
     return NextResponse.redirect(reauthLoginUrl(req.nextUrl.origin, req.nextUrl.search))
   }
@@ -35,15 +43,7 @@ export async function GET(req: NextRequest) {
     const hinted = (await listBrowserAccounts(req.headers)).find((a) => matchesLoginHint(req.nextUrl.searchParams, a))
     if (hinted && !hinted.current) return NextResponse.redirect(reauthLoginUrl(req.nextUrl.origin, req.nextUrl.search))
   }
-  // 当前账号不能登录该应用，但用户还能换账号时，到同意页选择，不直接退回下游
-  if (
-    !(await userMayAccessClient(client, session.user.id)) &&
-    !selectAccountRequested(req.nextUrl.searchParams) &&
-    (await listBrowserAccounts(req.headers)).length < 2
-  ) {
-    return oauthErrRedirect(redirectUri, 'access_denied', '当前账号不在该应用允许登录的范围内', state)
-  }
-
+  // 当前账号不能登录该应用时也到同意页：那里说明原因，并可以换账号或取消
   const consent = new URL('/oauth/consent', req.nextUrl.origin)
   consent.search = req.nextUrl.search
   return NextResponse.redirect(consent)

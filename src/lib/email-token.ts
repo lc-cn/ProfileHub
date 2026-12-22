@@ -41,12 +41,13 @@ export async function consumeEmailToken(purpose: Purpose, token: string, userId:
 }
 
 /** 查看注册链接对应的邮箱，不作废链接 */
-export async function readRegisterEmail(token: string): Promise<string | null> {
+export async function readRegisterToken(token: string): Promise<{ email: string; callbackUrl: string | null } | null> {
   const r = await getDb().execute({
-    sql: `SELECT "email" FROM "EmailToken" WHERE "tokenHash" = ? AND "purpose" = 'register' AND "expiresAt" >= ?`,
+    sql: `SELECT "email","callbackUrl" FROM "EmailToken" WHERE "tokenHash" = ? AND "purpose" = 'register' AND "expiresAt" >= ?`,
     args: [hash(token), nowSec()],
   })
-  return r.rows[0] ? String(r.rows[0].email) : null
+  const row = r.rows[0]
+  return row ? { email: String(row.email), callbackUrl: row.callbackUrl == null ? null : String(row.callbackUrl) } : null
 }
 
 /** 重设链接仍可用的条件：账号未停用，且申请后没有换过邮箱 */

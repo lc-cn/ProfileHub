@@ -26,6 +26,32 @@ export function redirectUriProblem(uri: string): string | null {
   return /^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+:$/.test(url.protocol) ? null : '协议不受支持'
 }
 
+export type RedirectUriMismatch = { kind: 'slash' | 'query' | 'path' | 'origin' | 'host' | 'invalid'; closest: string | null }
+
+/** 收到的回调地址没有登记时，找出最接近的已登记地址和不同之处。只用于提示，不参与是否放行。 */
+export function explainRedirectMismatch(received: string, registered: string[]): RedirectUriMismatch {
+  const parse = (uri: string) => {
+    try {
+      return new URL(uri)
+    } catch {
+      return null
+    }
+  }
+  const got = parse(received)
+  if (!got) return { kind: 'invalid', closest: null }
+  const trim = (path: string) => path.replace(/\/+$/, '')
+  const order = ['slash', 'query', 'path', 'origin'] as const
+  let best: { kind: (typeof order)[number]; closest: string } | null = null
+  for (const uri of registered) {
+    const known = parse(uri)
+    if (!known || known.hostname !== got.hostname) continue
+    const sameOrigin = known.protocol === got.protocol && known.host === got.host
+    const kind = !sameOrigin ? 'origin' : trim(known.pathname) !== trim(got.pathname) ? 'path' : known.search !== got.search ? 'query' : 'slash'
+    if (!best || order.indexOf(kind) < order.indexOf(best.kind)) best = { kind, closest: uri }
+  }
+  return best ?? { kind: 'host', closest: null }
+}
+
 /**
  * 规整并校验回调地址。只校验本次新增的地址，
  * 避免历史登记的地址不符合新规则时，连其他字段也无法保存。

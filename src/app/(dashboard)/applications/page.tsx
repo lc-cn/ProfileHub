@@ -65,7 +65,7 @@ export default function ApplicationsPage() {
     }),
     onSaved: (_id, app) => {
       toast({ title: t('applications.created') })
-      router.push(`/applications/${app.id}`)
+      router.push(`/applications/${app.id}/idp`)
     },
   })
 

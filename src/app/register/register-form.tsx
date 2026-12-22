@@ -12,12 +12,14 @@ import { Input } from '@/components/ui/input'
 import { useErrorText } from '@/hooks/use-error-text'
 import { useI18n } from '@/i18n/context'
 import { localCallbackUrl } from '@/lib/local-callback-url'
+import type { LoginApplication } from '@/lib/oauth2/login-application'
 import { requestJson } from '@/lib/request-json'
 
-export function RegisterStart({ emailEnabled, githubEnabled, callbackUrl }: {
+export function RegisterStart({ emailEnabled, githubEnabled, callbackUrl, application }: {
   emailEnabled: boolean
   githubEnabled: boolean
   callbackUrl?: string
+  application: LoginApplication | null
 }) {
   const { t } = useI18n()
   const errorText = useErrorText()
@@ -46,15 +48,17 @@ export function RegisterStart({ emailEnabled, githubEnabled, callbackUrl }: {
 
   if (sentTo) {
     return (
-      <AuthFrame title={t('register.sentTitle')}>
+      <AuthFrame application={application} title={t('register.sentTitle')}>
         <p role="status" className="break-words text-sm leading-[1.375rem]">{t('register.sent', { email: sentTo })}</p>
+        <p className="mt-3 text-sm leading-[1.375rem] text-muted-foreground">{application ? t('register.sameBrowser', { app: application.name }) : t('register.sentExisting')}</p>
         <Button variant="outline" className="mt-6 w-full" onClick={() => setSentTo('')}>{t('register.changeEmail')}</Button>
+        <div className="mt-5"><LoginLink callbackUrl={callbackUrl} /></div>
       </AuthFrame>
     )
   }
 
   return (
-    <AuthFrame title={t('register.title')} description={emailEnabled ? t('register.intro') : undefined}>
+    <AuthFrame application={application} title={t('register.title')} description={emailEnabled ? t(application ? 'register.introForApp' : 'register.intro', { app: application?.name ?? '' }) : undefined}>
       <div className="app-form-stack">
         <FormAlert>{error}</FormAlert>
         {emailEnabled ? (
@@ -90,7 +94,7 @@ function LoginLink({ callbackUrl }: { callbackUrl?: string }) {
   )
 }
 
-export function RegisterFinish({ token, email }: { token: string; email: string | null }) {
+export function RegisterFinish({ token, email, application }: { token: string; email: string | null; application: LoginApplication | null }) {
   const { t } = useI18n()
   const errorText = useErrorText()
   const [name, setName] = useState('')
@@ -124,7 +128,7 @@ export function RegisterFinish({ token, email }: { token: string; email: string 
   }
 
   return (
-    <AuthFrame title={t('register.finishTitle')} description={t('register.finishIntro', { email })}>
+    <AuthFrame application={application} title={t('register.finishTitle')} description={t('register.finishIntro', { email })}>
       <form onSubmit={submit} className="app-form-stack">
         <FormAlert>{error}</FormAlert>
         {/* 让密码管理器把新密码存到正确的邮箱下 */}
@@ -135,7 +139,7 @@ export function RegisterFinish({ token, email }: { token: string; email: string 
         <Field label={t('register.password')} hint={t('register.passwordHint')}>
           {(control) => <PasswordInput {...control} autoComplete="new-password" required minLength={8} maxLength={200} value={password} onChange={(e) => setPassword(e.target.value)} />}
         </Field>
-        <Button type="submit" className="w-full" loading={busy}>{t(busy ? 'register.submitting' : 'register.submit')}</Button>
+        <Button type="submit" className="w-full" loading={busy}>{t(busy ? 'register.submitting' : application ? 'register.submitForApp' : 'register.submit')}</Button>
       </form>
     </AuthFrame>
   )

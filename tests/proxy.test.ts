@@ -36,8 +36,9 @@ test('the sign-in page is reachable again only when a fresh sign-in is requested
   assert.equal(await visit('/login?add=1', member), null)
   assert.equal(await visit('/recover/mfa?token=x', null), null)
   for (const auth of [null, member, admin]) assert.equal(await visit('/logout?ticket=x', auth), null)
-  const login = (await visit('/oauth/authorize?client_id=c&prompt=login', null))!
-  const callback = new URL(login.searchParams.get('callbackUrl')!, login)
-  assert.deepEqual([login.pathname, callback.pathname, callback.searchParams.get('prompt')], ['/login', '/oauth/authorize', 'login'])
-  assert.ok(Math.abs(Number(callback.searchParams.get('login_after')) - Date.now() / 1000) < 5, '首次登录后不应再要求登录一次')
+  // 授权端点先校验请求，再自己引导登录；说明页不需要登录
+  for (const auth of [null, member, admin]) {
+    for (const path of ['/oauth/authorize?client_id=c', '/oauth/problem?client_id=c', '/api/oauth/consent']) assert.equal(await visit(path, auth), null, path)
+  }
+  assert.equal((await visit('/oauth/consent?client_id=c', null))?.pathname, '/login')
 })
