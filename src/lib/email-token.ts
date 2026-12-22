@@ -53,14 +53,12 @@ export async function readRegisterEmail(token: string): Promise<string | null> {
 const USABLE_RESET = `"tokenHash" = ? AND "purpose" = 'reset_password' AND "expiresAt" >= ? AND EXISTS (
   SELECT 1 FROM "User" u WHERE u."id" = "EmailToken"."userId" AND u."status" = 1 AND LOWER(u."email") = LOWER("EmailToken"."email"))`
 
-type ResetLink = { userId: string; email: string; callbackUrl: string | null; mfaRequired: boolean }
+type ResetLink = { userId: string; email: string; callbackUrl: string | null }
 
-/** 查看仍可用的重设链接，不作废。`mfaRequired` 表示账号开启了两步验证 */
+/** 查看仍可用的重设链接，不作废 */
 export async function readResetToken(token: string, db: Pick<Transaction, 'execute'> = getDb()): Promise<ResetLink | null> {
   const r = await db.execute({
-    sql: `SELECT "userId","email","callbackUrl",
-            EXISTS (SELECT 1 FROM "UserMfaSecurity" m WHERE m."userId" = "EmailToken"."userId" AND m."mfaEnabled" = 1) AS "mfa"
-          FROM "EmailToken" WHERE ${USABLE_RESET}`,
+    sql: `SELECT "userId","email","callbackUrl" FROM "EmailToken" WHERE ${USABLE_RESET}`,
     args: [hash(token), nowSec()],
   })
   const row = r.rows[0]
@@ -68,6 +66,5 @@ export async function readResetToken(token: string, db: Pick<Transaction, 'execu
     userId: String(row.userId),
     email: String(row.email),
     callbackUrl: row.callbackUrl == null ? null : String(row.callbackUrl),
-    mfaRequired: Number(row.mfa) === 1,
   } : null
 }

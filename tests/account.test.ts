@@ -7,7 +7,6 @@ import { join } from 'node:path'
 import { createClient, type Client, type InValue } from '@libsql/client'
 import { NextRequest, type NextResponse } from 'next/server'
 import { decode } from 'next-auth/jwt'
-import { authenticator } from 'otplib'
 
 const issuer = 'https://idp.example.test'
 const secret = 'test-secret-32-characters-minimum-for-oauth'
@@ -59,9 +58,6 @@ const data = await import('../src/lib/data-access.ts')
 const security = await import('../src/lib/security-data-access.ts')
 const { createEmailToken } = await import('../src/lib/email-token.ts')
 const { hashPassword, verifyLoginPassword } = await import('../src/lib/password.ts')
-const { issueMfaBackupCodes } = await import('../src/lib/mfa-enable-shared.ts')
-const { newTotpSecret } = await import('../src/lib/mfa-totp.ts')
-const { sealSecret } = await import('../src/lib/secrets-aead.ts')
 const { mailLimits, newAccountLimits, reserveRequest } = await import('../src/lib/failure-limit.ts')
 
 const globals = globalThis as unknown as { libsql?: Client }
@@ -279,32 +275,37 @@ test('asking for a reset reveals nothing, and links die with the account state t
   assert.equal((await resetStart.POST(req('POST', { email: 'alice@example.test' }, ''))).status, 400)
 })
 
-test('with two-step verification on, the mailbox alone cannot reset the password', async () => {
-  const totp = newTotpSecret()
-  await security.upsertUserMfaRow('alice', { mfaEnabled: true, totpSecretEnc: sealSecret(totp, 'user:alice:totp') })
-  const [backup] = await issueMfaBackupCodes('alice')
-  const newLink = async () => {
+test('a password reset by email keeps two-step verification on and cannot turn it off right away', async () => {
+  await security.upsertUserMfaRow('alice', { mfaEnabled: true })
+  const resetByMail = async (newPassword: string) => {
     mails = []
     await resetStart.POST(req('POST', { email: 'alice@example.test' }))
-    return linkToken(mails[0])
+    const res = await resetComplete.POST(req('POST', { token: linkToken(mails[0]), password: newPassword }))
+    assert.deepEqual([res.status, res.cookies.getAll().length], [200, 0])
   }
-  const token = await newLink()
-  const attempt = async (link: string, code?: string) => (await resetComplete.POST(req('POST', { token: link, password: 'brand-new-password', code }))).status
-  const version = async () => Number((await q(`SELECT "credentialVersion" AS v FROM "User" WHERE id = 'alice'`)).rows[0].v)
-  assert.deepEqual([await attempt(token), await attempt(token, '000000x'), await version()], [400, 400, 0])
-  assert.equal(await data.resetPasswordWithToken(token, 'brand-new-password', false), null, '写入时再次检查')
+  const recover = async (currentPassword: string) => {
+    mails = []
+    const res = await recoveryRequest.POST(req('POST', { email: 'alice@example.test', password: currentPassword }))
+    assert.equal(res.status, 200)
+    const waits = !!(await res.json()).availableAt
+    const confirmed = await recoveryConfirm.POST(req('POST', { token: linkToken(mails[0]) }))
+    return [waits, confirmed.status]
+  }
+  await resetByMail('from-the-mailbox')
+  assert.equal((await security.getUserMfaRow('alice'))?.mfaEnabled, true)
+  assert.deepEqual(await recover('from-the-mailbox'), [true, 400])
+  // 本人通过两步验证登录后，只取消申请；邮箱和这个密码仍不足以马上关闭两步验证
+  await security.onMfaPassed('alice')
+  assert.deepEqual(await recover('from-the-mailbox'), [true, 400])
+  await q(`UPDATE "MfaRecoveryToken" SET "createdAt" = ?`, [new Date(Date.now() - 73 * 3600_000).toISOString()])
+  assert.equal((await recoveryConfirm.POST(req('POST', { token: linkToken(mails[0]) }))).status, 200)
 
-  const code = authenticator.generate(totp)
-  assert.deepEqual([await attempt(token, code), await version()], [200, 1])
-  assert.equal(await attempt(await newLink(), code), 400, '动态码不能重复使用')
-  assert.equal(await attempt(await newLink(), backup.toLowerCase()), 200)
-  assert.equal((await security.getUserMfaRow('alice'))?.mfaEnabled, true, '两步验证保持开启')
-
+  // 登录后自己改过密码，恢复为立即可用
+  await security.upsertUserMfaRow('alice', { mfaEnabled: true })
   await q('DELETE FROM "RateLimitBucket"')
-  const last = await newLink()
-  let status = 0
-  for (let i = 0; i < 20 && status !== 429; i++) status = await attempt(last, 'WRONGCODE')
-  assert.equal(status, 429)
+  await resetByMail('from-the-mailbox')
+  await data.changeUserPassword('alice', 'chosen-after-signing-in')
+  assert.deepEqual(await recover('chosen-after-signing-in'), [false, 200])
 })
 
 test('a reset link stops working when the account changes or an administrator sets the password meanwhile', async () => {
