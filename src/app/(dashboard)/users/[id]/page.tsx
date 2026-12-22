@@ -1,11 +1,16 @@
 import { notFound, redirect } from 'next/navigation'
 import { auth } from '@/auth'
+import { TenantReadDeniedPanel } from '@/components/access/tenant-read-denied-panel'
 import { MemberDetail } from '@/components/members/member-detail'
 import { getUserById, listUsers } from '@/lib/data-access'
+import { PermissionCodes } from '@/lib/permission-codes'
+import { sessionHasTenantRead } from '@/lib/tenant-dashboard-nav-permissions'
 
 export default async function MemberPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await auth()
   if (!session?.user?.id || !session.currentTenantId) redirect('/no-tenant')
+  // 布局守卫不会阻止页面执行，取数据前先检查
+  if (!sessionHasTenantRead(session, PermissionCodes.USER_READ)) return <TenantReadDeniedPanel permissionCode={PermissionCodes.USER_READ} />
   const { id } = await params
   const found = await getUserById(id, session.currentTenantId)
   if (!found) notFound()

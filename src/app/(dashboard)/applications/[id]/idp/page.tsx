@@ -1,11 +1,15 @@
+import { TenantReadDeniedPanel } from '@/components/access/tenant-read-denied-panel'
 import { getOAuth2ClientAdminById } from '@/lib/oauth2/client-admin'
-import { requireCurrentApplication } from '@/lib/current-application'
+import { getCurrentApplication } from '@/lib/current-application'
+import { PermissionCodes } from '@/lib/permission-codes'
 import { ApplicationIdpFormPage } from '../../application-idp-form-page'
 
 type PageProps = { params: Promise<{ id: string }> }
 
 export default async function ApplicationIdpPage({ params }: PageProps) {
-  const { app } = await requireCurrentApplication((await params).id)
+  const current = await getCurrentApplication((await params).id, PermissionCodes.OAUTH_CLIENT_READ)
+  if (!current) return <TenantReadDeniedPanel embedded permissionCode={PermissionCodes.OAUTH_CLIENT_READ} />
+  const { app } = current
   const dto = await getOAuth2ClientAdminById(app.id)
 
   return (
