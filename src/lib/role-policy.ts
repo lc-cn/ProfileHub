@@ -14,7 +14,7 @@ const POLICY_ERRORS = {
   forbidden_owner_console_role: [403, '组织负责人必须保留内置的控制台管理员角色'],
   forbidden_builtin_role: [403, '内置的控制台管理员角色不能删除，也不能减少权限'],
   forbidden_console_catalog: [403, '控制台应用的功能和权限由系统维护，不能修改'],
-  forbidden_console_identity: [403, '该成员持有控制台角色，姓名、邮箱、密码和状态只能由组织负责人或本人修改'],
+  forbidden_console_identity: [403, '该成员持有控制台角色或有待确认的组织移交，姓名、邮箱、密码和状态只能由组织负责人或本人修改'],
   forbidden_permission_not_held: [403, '只能授予自己在该应用中已有的权限'],
   role_application_required: [400, '请先为角色选择所属应用'],
   role_application_fixed: [400, '角色创建后不能更换应用'],

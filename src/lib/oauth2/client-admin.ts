@@ -1,3 +1,4 @@
+import { roleRemovalEntries } from '@/lib/role-policy'
 import { randomBytes } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import { getDb, isUniqueConstraintError, newId, nowIso } from '@/lib/db'
@@ -424,10 +425,11 @@ export async function updateOAuth2ClientAdmin(
 }
 
 /** 解除 IdP 配置：删除 OAuth2Client；若应用下无功能模块则删除整条应用记录 */
-export async function deleteOAuth2ClientAdmin(applicationId: string): Promise<boolean> {
+export async function deleteOAuth2ClientAdmin(applicationId: string, actorUserId: string): Promise<boolean> {
   const db = getDb()
-  const appRow = await db.execute({ sql: `SELECT 1 FROM "Application" WHERE "id" = ?`, args: [applicationId] })
+  const appRow = await db.execute({ sql: `SELECT "tenantId" FROM "Application" WHERE "id" = ?`, args: [applicationId] })
   if (!appRow.rows[0]) return false
+  const tenantId = String(appRow.rows[0].tenantId)
 
   const fc = await db.execute({
     sql: `SELECT COUNT(*) as c FROM "Feature" WHERE "applicationId" = ?`,
@@ -441,9 +443,12 @@ export async function deleteOAuth2ClientAdmin(applicationId: string): Promise<bo
       sql: `DELETE FROM "${table}" WHERE "clientId" IN (SELECT "clientId" FROM "OAuth2Client" WHERE "applicationId" = ?)`,
       args: [applicationId],
     })),
-    featureCount > 0
-      ? { sql: `DELETE FROM "OAuth2Client" WHERE "applicationId" = ?`, args: [applicationId] }
-      : { sql: `DELETE FROM "Application" WHERE "id" = ?`, args: [applicationId] },
+    ...(featureCount > 0
+      ? [{ sql: `DELETE FROM "OAuth2Client" WHERE "applicationId" = ?`, args: [applicationId] }]
+      : [
+          ...roleRemovalEntries(tenantId, actorUserId, 'r."applicationId" = ?', [applicationId]),
+          { sql: `DELETE FROM "Application" WHERE "id" = ?`, args: [applicationId] },
+        ]),
   ], 'write')
   return true
 }

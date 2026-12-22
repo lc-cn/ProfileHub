@@ -28,6 +28,8 @@ export async function GET(request: NextRequest) {
   }
 }
 
+const emailTaken = () => NextResponse.json({ error: '该邮箱已有账号，请改用邀请让对方加入' }, { status: 400 })
+
 export async function POST(request: NextRequest) {
   try {
     const session = await auth()
@@ -53,13 +55,14 @@ export async function POST(request: NextRequest) {
       status,
       roleIds,
     }, actor)
+    if (!user) return emailTaken()
     return NextResponse.json(user, { status: 201 })
   } catch (error: unknown) {
     const denied = rolePolicyResponse(error)
     if (denied) return denied
     console.error(error)
     if (isUniqueConstraintError(error)) {
-      return NextResponse.json({ error: '该邮箱已有账号，请改用邀请让对方加入' }, { status: 400 })
+      return emailTaken()
     }
     return NextResponse.json({ error: '创建用户失败' }, { status: 500 })
   }

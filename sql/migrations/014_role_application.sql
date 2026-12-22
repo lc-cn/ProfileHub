@@ -83,3 +83,17 @@ CREATE TABLE IF NOT EXISTS "RoleChangeLog" (
     CONSTRAINT "RoleChangeLog_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
 CREATE INDEX IF NOT EXISTS "RoleChangeLog_tenantId_createdAt_idx" ON "RoleChangeLog"("tenantId", "createdAt");
+
+-- 今后只有组织负责人能分配控制台角色，因此先确保每位现任负责人都持有内置管理员角色
+INSERT INTO "RoleChangeLog" ("id", "tenantId", "action", "targetUserId", "applicationId", "applicationName", "roleId", "roleName", "createdAt")
+SELECT lower(hex(randomblob(16))), a."tenantId", 'granted', ut."userId", a."id", a."name", r."id", r."name", strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM "Role" r
+JOIN "Application" a ON a."id" = r."applicationId" AND a."code" = 'rbac-admin'
+JOIN "UserTenant" ut ON ut."tenantId" = a."tenantId" AND ut."tenantRole" = 'owner'
+WHERE r."code" = 'admin' AND NOT EXISTS (SELECT 1 FROM "UserRole" ur WHERE ur."userId" = ut."userId" AND ur."roleId" = r."id");
+INSERT OR IGNORE INTO "UserRole" ("userId", "roleId", "createdAt")
+SELECT ut."userId", r."id", strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM "Role" r
+JOIN "Application" a ON a."id" = r."applicationId" AND a."code" = 'rbac-admin'
+JOIN "UserTenant" ut ON ut."tenantId" = a."tenantId" AND ut."tenantRole" = 'owner'
+WHERE r."code" = 'admin';

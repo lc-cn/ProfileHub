@@ -7,6 +7,8 @@ const WINDOW_SEC = 600
 
 /** 只统计失败次数的限流规则；`parts` 经 HMAC 后入库，不落明文邮箱或 IP。 */
 export type FailureLimit = { name: string; parts: string[]; max: number }
+/** 统计全部请求的限流规则，窗口可单独指定 */
+export type RequestLimit = FailureLimit & { windowSec: number }
 
 function bucketKey(limit: FailureLimit): string {
   const h = createHmac('sha256', Buffer.from(getRateLimitPepperHex(), 'hex'))
@@ -63,4 +65,43 @@ export async function recordFailure(limits: FailureLimit[]): Promise<void> {
   } catch (e) {
     console.error('[failure-limit] 记录失败', e)
   }
+}
+
+/**
+ * 占用一次请求名额，先计数再判断，并发请求也不能超限。
+ * 按顺序检查，遇到超限立即停止：已被单个来源上限拦下的请求不会消耗后面的全站名额，
+ * 因此 `limits` 须从最窄的来源排到全站总量。
+ * 用于发邮件和创建账号：限流存储不可用时抛错，不放行。
+ */
+export async function reserveRequest(limits: RequestLimit[]): Promise<boolean> {
+  const now = Math.floor(Date.now() / 1000)
+  for (const limit of limits) {
+    const r = await getDb().execute({
+      sql: `INSERT INTO "RateLimitBucket" ("bucketKey","windowStart","count") VALUES (?,?,1)
+            ON CONFLICT("bucketKey","windowStart") DO UPDATE SET "count" = "count" + 1 RETURNING "count"`,
+      args: [bucketKey(limit), rateLimitBucketStart(now, limit.windowSec)],
+    })
+    if (Number(r.rows[0].count) > limit.max) return false
+  }
+  return true
+}
+
+const DAY = 86_400
+
+/** 每个收件人和每个来源的发信上限，防止被用来骚扰他人；总量上限保护发信域名 */
+export function mailLimits(email: string, ip: string): RequestLimit[] {
+  return [
+    { name: 'mail-ip', parts: [ip], max: 10, windowSec: WINDOW_SEC },
+    { name: 'mail-ip-day', parts: [ip], max: 40, windowSec: DAY },
+    { name: 'mail-to', parts: [email.toLowerCase()], max: 3, windowSec: WINDOW_SEC },
+    { name: 'mail-to-day', parts: [email.toLowerCase()], max: 8, windowSec: DAY },
+    { name: 'mail-all', parts: [], max: 100, windowSec: WINDOW_SEC },
+  ]
+}
+
+export function newAccountLimits(ip: string): RequestLimit[] {
+  return [
+    { name: 'register-ip-day', parts: [ip], max: 20, windowSec: DAY },
+    { name: 'register-all', parts: [], max: 100, windowSec: WINDOW_SEC },
+  ]
 }

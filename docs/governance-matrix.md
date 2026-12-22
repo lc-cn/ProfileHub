@@ -29,7 +29,7 @@
 | `/api/users` | GET | — | `user:read` | |
 | `/api/users` | POST | owner / admin | `user:create` | 分配控制台角色时仅 owner |
 | `/api/users/[id]` | GET | — | `user:read` | |
-| `/api/users/[id]` | PUT | owner / admin | `user:update` | 含 `tenantRole`（admin↔member）时亦须满足治理规则；姓名、邮箱、密码、状态仅在账号由本组织创建、从未接受邀请或被移出组织、且不是 owner / 平台管理员时可改，其余账号仅本人可改（`GET /api/users` 以 `identityEditable` 标出），否则 403 `code: forbidden_shared_identity`；对方持有控制台角色时只有 owner 可改，否则 403 `code: forbidden_console_identity` |
+| `/api/users/[id]` | PUT | owner / admin | `user:update` | 含 `tenantRole`（admin↔member）时亦须满足治理规则；姓名、邮箱、密码、状态仅在账号由本组织创建、从未接受邀请或被移出组织、且不是 owner / 平台管理员时可改，其余账号仅本人可改（`GET /api/users` 以 `identityEditable` 标出），否则 403 `code: forbidden_shared_identity`；对方持有控制台角色或有待确认的组织移交时只有 owner 可改，否则 403 `code: forbidden_console_identity` |
 | `/api/users/[id]` | DELETE | owner / admin；不可删 owner | `user:delete` | |
 | `/api/roles` | GET | — | `role:read` | |
 | `/api/roles` | POST | 控制台角色仅 owner | `role:create` | 必须指定 `applicationId` 和 `code` |
@@ -80,7 +80,7 @@
 - **权限码在应用内唯一**，已被角色使用后不能改；功能和权限不能移到其他应用。
 - **控制台角色只有 owner 能创建、修改、删除、分配和收回。** 组织管理员只管理业务应用的角色。管理员移出成员时，对方的控制台角色随成员关系一起收回。
 - **控制台应用的功能和权限只读**，由系统维护。
-- **owner 始终持有内置管理员角色**（控制台应用中编码为 `admin` 的角色，可以改名）。移交组织时，新 owner 自动获得它；原 owner 的角色不变，由新 owner 决定是否收回。
+- **owner 始终持有内置管理员角色**（控制台应用中编码为 `admin` 的角色，可以改名）。移交组织时，新 owner 自动获得它；原 owner 的角色不变，由新 owner 决定是否收回。迁移 014 为当时没有该角色的现任 owner 补上。
 - 不是 owner / admin 的成员即使有 `role:update`，也只能往角色里加入自己在该应用已有的权限。
 - 升级前没有任何权限的旧角色无法判断归属，`applicationId` 为空，选定应用后才能分配。
 

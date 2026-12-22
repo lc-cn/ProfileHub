@@ -66,11 +66,11 @@ JWKS 响应允许缓存 1 小时，因此先发布新公钥，再切换签名：
 | --- | --- |
 | 谁可以登录 | 默认所有 ProfileHub 用户。设为“仅本组织成员”后，其他用户授权时回跳 `error=access_denied`；成员被移出后，下一次刷新返回 `invalid_grant`。 |
 | 启用 / 停用应用 | 停用后立即停止授权、换令牌和刷新，UserInfo 与自省也不再接受已签发的令牌。重新启用后，未过期的刷新令牌可继续使用。已签发的 JWT 若由下游自行验签，仍有效到过期。 |
-| `permissions` scope | 可选。UserInfo 和自省返回 `permissions`（用户在**本应用**下的权限码）、`roles`（在本应用中的角色名）与 `role_codes`（对应的角色编码）。角色名可能被改，判断角色请用 `role_codes`；两个数组各自排序，不按位置对应。不写入 ID Token，重新读取 UserInfo 即得到最新值。 |
+| `permissions` scope | 可选。UserInfo 和自省返回 `permissions`（用户在**本应用**下的权限码）、`roles`（在本应用中的角色名）与 `role_codes`（对应的角色编码）。`roles` 也包含没有任何权限的角色。角色名可能被改，不能按 `roles` 授权，请用 `role_codes` 或 `permissions`；两个数组各自排序，不按位置对应。不写入 ID Token，重新读取 UserInfo 即得到最新值。 |
 | 更换 Secret | 可让旧 Secret 继续有效 24 小时或 7 天，便于不停机切换。Secret 已泄露时选择立即失效。 |
 
 - 用 `(iss, sub)` 作为用户的唯一标识。`sub` 是稳定的 ProfileHub 用户 ID；用户被移出组织后账号保留，`sub` 不变。
-- 邮箱只用于展示和联系。组织管理员可以用任意邮箱创建账号，`email_verified` 为 false 时邮箱归属未经验证，**不得按邮箱匹配、合并已有账号或授予权限**。
+- 邮箱只用于展示和联系，用户可以更换。自助注册和 GitHub 建立的账号邮箱已验证；组织管理员可以用任意邮箱创建账号，`email_verified` 为 false 时邮箱归属未经验证，**不得按邮箱匹配、合并已有账号或授予权限**。
 - 回调地址须为 https，本机地址可用 http，原生应用可用 `com.example.app:/callback` 形式的私有协议；不支持通配符和 `#`。
 - `OIDC_EXTRA_REDIRECT_URIS`、`OIDC_EXTRA_POST_LOGOUT_REDIRECT_URIS` 中的条目请写成 `client_id|uri`，只对该客户端生效。不带前缀的旧写法对所有客户端生效，接入多个项目时应避免使用。
 - 浏览器内的公开客户端（PKCE）可以跨域访问 Discovery、JWKS、Token、UserInfo 和 Revoke 端点。
@@ -159,7 +159,7 @@ export const auth = betterAuth({
 - `/oauth/introspect` 仅允许机密客户端检查自己的 Token；禁用用户的 Token 返回 inactive。
 - `/oauth/logout` 支持 client_id 或已验证的 id_token_hint（允许过期的有效签名 ID Token），校验登记回调后进入 Auth.js 确认页。清除会话后经本站签名票据回调再回到外站并返回 state；不传回调仍会登出。登出不吊销现有 OAuth Token，也不清除其他 RP 的本地会话。
 - 支持交互式 consent。prompt=none 返回 consent_required；select_account 和非 query response_mode 明确拒绝。
-- 敏感操作前可要求用户重新登录：授权请求带 `prompt=login`，或用 `max_age=<秒>` 限制登录时长。ID Token 的 `auth_time` 是用户完成登录（含两步验证）的 Unix 时间。**请求参数会经过用户的浏览器，可能被改动，下游必须自行校验**：ID Token 签名、`nonce`、`sub` 与当前用户一致，并且 `auth_time` 不早于发起请求的时间（或在 `max_age` 之内）；缺少 `auth_time` 时视为未通过。刷新令牌得到的 ID Token 不含 `auth_time`，不能用来证明重新登录。
+- 敏感操作前可要求用户重新登录：授权请求带 `prompt=login`，或用 `max_age=<秒>` 限制登录时长。ID Token 的 `auth_time` 是用户完成登录（含两步验证）的 Unix 时间。**请求参数会经过用户的浏览器，可能被改动，下游必须自行校验**：ID Token 签名、`nonce`、`sub` 与当前用户一致，并且 `auth_time` 不早于发起请求的时间（或在 `max_age` 之内）；缺少 `auth_time` 时视为未通过。刷新令牌得到的 ID Token 不含 `auth_time`，不能用来证明重新登录。`auth_time` 只表示用户刚完成过登录，方式可能是密码、Passkey 或 GitHub，不代表重新输入过密码。
 
 ## 验证与边界
 

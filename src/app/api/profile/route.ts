@@ -3,9 +3,13 @@ import {
   deleteUserAccountGlobally,
   getUserByIdGlobal,
   updateUserSelfProfile,
-  verifySelfDeleteAccount,
 } from '@/lib/data-access'
+import { clientIpFromHeaders } from '@/lib/client-ip'
 import { requireBusinessSession } from '@/lib/console-auth'
+import { requestEmailVerification } from '@/lib/email-change'
+import { confirmIdentity, signedInRecently } from '@/lib/identity-check'
+import { mailConfigured } from '@/lib/mailer'
+import { emailField } from '@/lib/request-schemas'
 
 export async function GET() {
   try {
@@ -19,10 +23,13 @@ export async function GET() {
     const hasPassword = !!(user.password && user.password.trim())
 
     return NextResponse.json({
+      mailEnabled: mailConfigured(),
+      recentSignIn: signedInRecently(gate.session),
       user: {
         id: user.id,
         name: user.name,
         email: user.email,
+        emailVerified: user.emailVerified != null,
         image: user.image,
         avatar: user.avatar,
         hasPassword,
@@ -45,14 +52,35 @@ export async function PATCH(request: NextRequest) {
       email?: unknown
       image?: unknown
       avatar?: unknown
+      password?: unknown
     }
 
     const name = typeof body.name === 'string' ? body.name.trim() : ''
     if (!name) return NextResponse.json({ error: '姓名不能为空' }, { status: 400 })
 
-    const email = typeof body.email === 'string' ? body.email.trim() : undefined
+    let email = typeof body.email === 'string' ? body.email.trim() : undefined
     const image = body.image === null || typeof body.image === 'string' ? body.image : undefined
     const avatar = body.avatar === null || typeof body.avatar === 'string' ? body.avatar : undefined
+
+    // 改邮箱要先确认本人；能发邮件时，新邮箱点击确认链接后才生效
+    let emailPending: string | null = null
+    if (email !== undefined) {
+      const current = await getUserByIdGlobal(userId)
+      if (!current) return NextResponse.json({ error: '用户不存在' }, { status: 404 })
+      if (email !== current.email) {
+        const parsed = emailField.safeParse(email)
+        if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 })
+        const denied = await confirmIdentity(request, gate.session, body.password)
+        if (denied) return denied
+        if (mailConfigured()) {
+          if (!(await requestEmailVerification(userId, email, clientIpFromHeaders(request.headers)))) {
+            return NextResponse.json({ error: '请求过于频繁，请稍后再试' }, { status: 429 })
+          }
+          emailPending = email
+          email = undefined
+        }
+      }
+    }
 
     const r = await updateUserSelfProfile(userId, {
       name,
@@ -74,10 +102,12 @@ export async function PATCH(request: NextRequest) {
         id: user.id,
         name: user.name,
         email: user.email,
+        emailVerified: user.emailVerified != null,
         image: user.image,
         avatar: user.avatar,
         hasPassword: !!(user.password && user.password.trim()),
       },
+      emailPending,
       sessionPatch: {
         name: user.name,
         email: user.email,
@@ -97,15 +127,14 @@ export async function DELETE(request: NextRequest) {
     const userId = gate.userId
 
     const body = (await request.json()) as { password?: unknown; confirmEmail?: unknown }
-    const password = typeof body.password === 'string' ? body.password : undefined
-    const confirmEmail = typeof body.confirmEmail === 'string' ? body.confirmEmail : undefined
+    const confirmEmail = typeof body.confirmEmail === 'string' ? body.confirmEmail.trim().toLowerCase() : ''
 
-    const v = await verifySelfDeleteAccount(userId, { password, confirmEmail })
-    if (!('ok' in v && v.ok)) {
-      const err = 'error' in v ? v.error : 'invalid'
-      if (err === 'not_found') return NextResponse.json({ error: '用户不存在' }, { status: 404 })
-      return NextResponse.json({ error: '验证失败，请检查密码或确认邮箱' }, { status: 400 })
+    const user = await getUserByIdGlobal(userId)
+    if (user && !user.password?.trim() && confirmEmail !== user.email.toLowerCase()) {
+      return NextResponse.json({ error: '验证失败，请检查确认邮箱' }, { status: 400 })
     }
+    const denied = await confirmIdentity(request, gate.session, body.password)
+    if (denied) return denied
 
     await deleteUserAccountGlobally(userId)
     return NextResponse.json({ ok: true })

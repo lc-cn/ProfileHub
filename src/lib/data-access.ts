@@ -2,7 +2,7 @@ import { getDb, newId, nowIso, boolFromSql, isUniqueConstraintError } from '@/li
 import { ORGANIZATIONS_CURRENT_MEMBERS_PAGE_SIZE } from '@/lib/organizations-current-members-params'
 import { resolveTenantLifecycleDisplay, type TenantLifecycleDisplay } from '@/lib/tenant-lifecycle-display'
 import { hashInvitationToken, newInvitationPlainToken } from '@/lib/invitation-token'
-import { hashPassword, isPasswordHash, verifyStoredPassword } from '@/lib/password'
+import { hashPassword, isPasswordHash } from '@/lib/password'
 import { withWriteTx } from '@/lib/db-tx'
 import { bootstrapConsoleForTenant, CONSOLE_ADMIN_ROLE_CODE, CONSOLE_APPLICATION_CODE } from '@/lib/console-bootstrap'
 import {
@@ -1047,15 +1047,17 @@ async function attachUserRoles(
 /** 查询须带出 `membershipTenantRole` 与 `IDENTITY_SQL` 的列。规则说明见 `updateUser`。 */
 function canEditIdentity(row: Record<string, unknown>, tenantId: string, actorUserId: string, actorIsOwner: boolean): boolean {
   if (String(row.id) === actorUserId) return true
-  if (Number(row.holdsConsoleRole) && !actorIsOwner) return false
+  if (Number(row.ownerManaged) && !actorIsOwner) return false
   return row.managedByTenantId === tenantId && Number(row.membershipCount) === 1 &&
     !mapUserRow(row).isPlatformAdmin && row.membershipTenantRole !== 'owner'
 }
 
 const IDENTITY_SQL = `(SELECT COUNT(*) FROM "UserTenant" x WHERE x."userId" = u."id") AS "membershipCount",
-              EXISTS (SELECT 1 FROM "UserRole" xr JOIN "Role" r ON r."id" = xr."roleId"
+              (EXISTS (SELECT 1 FROM "UserRole" xr JOIN "Role" r ON r."id" = xr."roleId"
                 JOIN "Application" a ON a."id" = r."applicationId" AND a."code" = '${CONSOLE_APPLICATION_CODE}'
-                WHERE xr."userId" = u."id" AND r."tenantId" = ut."tenantId") AS "holdsConsoleRole"`
+                WHERE xr."userId" = u."id" AND r."tenantId" = ut."tenantId")
+                OR EXISTS (SELECT 1 FROM "OwnerTransferRequest" t WHERE t."tenantId" = ut."tenantId"
+                  AND t."toUserId" = u."id" AND t."status" = 'pending')) AS "ownerManaged"`
 
 export async function listUsers(tenantId: string, search: string, actorUserId: string) {
   const db = getDb()
@@ -1089,11 +1091,84 @@ export async function getUserById(id: string, tenantId: string) {
   return u
 }
 
+/** 不区分大小写。历史数据可能有仅大小写不同的邮箱：优先完全一致的，否则有歧义时视为不存在。 */
 export async function findUserByEmail(email: string) {
-  const db = getDb()
-  const r = await db.execute({ sql: `SELECT * FROM "User" WHERE "email" = ?`, args: [email] })
-  const row = r.rows[0] as unknown as Record<string, unknown> | undefined
+  const r = await getDb().execute({ sql: `SELECT * FROM "User" WHERE LOWER("email") = LOWER(?) LIMIT 10`, args: [email] })
+  const rows = r.rows as unknown as Record<string, unknown>[]
+  const row = rows.find((x) => x.email === email) ?? (rows.length === 1 ? rows[0] : undefined)
   return row ? mapUserRow(row) : null
+}
+
+export type NewAccount = { name: string; email: string; image?: string | null; password?: string; githubId?: string }
+
+/** 账号写入前在同一事务内检查邮箱，任何大小写形式已存在都视为占用 */
+async function emailTaken(tx: Transaction, email: string, exceptUserId = '') {
+  const r = await tx.execute({
+    sql: `SELECT 1 FROM "User" WHERE LOWER("email") = LOWER(?) AND "id" <> ?`,
+    args: [email, exceptUserId],
+  })
+  return r.rows.length > 0
+}
+
+/**
+ * 自助注册：邮箱必须已验证。不加入任何组织，也没有任何角色。
+ * 邮箱已有账号时返回 null，绝不并入已有账号。
+ */
+export async function registerAccount(input: NewAccount): Promise<string | null> {
+  const id = newId()
+  const t = nowIso()
+  const email = input.email.toLowerCase()
+  const password = input.password ? hashPassword(input.password) : null
+  return withWriteTx(async (tx) => {
+    if (await emailTaken(tx, email)) return null
+    await tx.execute({
+      sql: `INSERT INTO "User" ("id","name","email","emailVerified","image","password","status","createdAt","updatedAt")
+            VALUES (?,?,?,?,?,?,1,?,?)`,
+      args: [id, input.name, email, t, input.image ?? null, password, t, t],
+    })
+    if (input.githubId) await insertGithubAccount(tx, id, input.githubId)
+    return id
+  })
+}
+
+async function insertGithubAccount(tx: Transaction, userId: string, githubId: string) {
+  await tx.execute({
+    sql: `INSERT INTO "Account" ("id","userId","type","provider","providerAccountId") VALUES (?,?,'oauth','github',?)`,
+    args: [newId(), userId, githubId],
+  })
+}
+
+export async function findUserIdByGithub(githubId: string): Promise<string | null> {
+  const r = await getDb().execute({
+    sql: `SELECT "userId" FROM "Account" WHERE "provider" = 'github' AND "providerAccountId" = ?`,
+    args: [githubId],
+  })
+  return r.rows[0] ? String(r.rows[0].userId) : null
+}
+
+export async function linkGithub(userId: string, githubId: string): Promise<'ok' | 'in_use' | 'already_linked'> {
+  return withWriteTx(async (tx) => {
+    const r = await tx.execute({
+      sql: `SELECT "userId","providerAccountId" FROM "Account" WHERE "provider" = 'github' AND ("providerAccountId" = ? OR "userId" = ?)`,
+      args: [githubId, userId],
+    })
+    if (r.rows.some((x) => x.userId !== userId)) return 'in_use'
+    if (r.rows.length) return r.rows[0].providerAccountId === githubId ? 'ok' : 'already_linked'
+    await insertGithubAccount(tx, userId, githubId)
+    return 'ok'
+  })
+}
+
+/** 邮件链接确认后写入邮箱，并记为已验证。邮箱已属于他人时返回 false。 */
+export async function setVerifiedEmail(userId: string, email: string): Promise<boolean> {
+  return withWriteTx(async (tx) => {
+    if (await emailTaken(tx, email, userId)) return false
+    await tx.execute({
+      sql: `UPDATE "User" SET "email" = ?, "emailVerified" = ?, "updatedAt" = ? WHERE "id" = ?`,
+      args: [email, nowIso(), nowIso(), userId],
+    })
+    return true
+  })
 }
 
 /** 账户级读取（无租户作用域），用于个人资料、改密等 */
@@ -1104,6 +1179,7 @@ export async function getUserByIdGlobal(id: string) {
   return row ? mapUserRow(row) : null
 }
 
+/** 组织管理员创建成员。邮箱（不区分大小写）已有账号时返回 null。 */
 export async function createUser(input: {
   tenantId: string
   name: string
@@ -1118,7 +1194,8 @@ export async function createUser(input: {
   const st = input.status === false ? 0 : 1
   const rawPw = input.password?.trim()
   const passwordToStore = rawPw ? hashPassword(rawPw) : null
-  await withWriteTx(async (tx) => {
+  const created = await withWriteTx(async (tx) => {
+    if (await emailTaken(tx, input.email)) return false
     await tx.execute({
       sql: `INSERT INTO "User" ("id","name","email","emailVerified","image","password","avatar","status","managedByTenantId","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       args: [id, input.name, input.email, null, null, passwordToStore, input.avatar ?? null, st, input.tenantId, t, t],
@@ -1128,8 +1205,9 @@ export async function createUser(input: {
       args: [id, input.tenantId, 'member', t],
     })
     await setUserRoles(tx, input.tenantId, id, input.roleIds ?? [], actor)
+    return true
   })
-  return getUserById(id, input.tenantId)
+  return created ? getUserById(id, input.tenantId) : null
 }
 
 /**
@@ -1169,12 +1247,12 @@ export type UpdateUserInput = {
 
 export type UpdateUserResult =
   | { ok: true; user: NonNullable<Awaited<ReturnType<typeof getUserById>>> }
-  | { ok: false; error: 'not_found' | 'shared_identity' }
+  | { ok: false; error: 'not_found' | 'shared_identity' | 'email_taken' }
 
 /**
  * 组织管理员更新成员。姓名、邮箱、密码、状态属于账号本身，对所有组织和已接入项目生效，
  * 因此仅当账号由本组织创建并管理、只属于本组织、且不是平台管理员或组织 owner（本人改自己除外）时才允许修改；
- * 对方持有控制台角色时还要求操作者是组织负责人：能重设其密码就等于能取得其控制台权限。
+ * 对方持有控制台角色或有待确认的组织移交时，还要求操作者是组织负责人。
  * 组织内的角色可以单独调整，规则见 `role-policy.ts`。省略的可选字段保持原值。
  */
 export async function updateUser(
@@ -1215,6 +1293,7 @@ export async function updateUser(
         if (canEditIdentity(row, tenantId, actorUserId, true)) throw new RolePolicyError('forbidden_console_identity')
         return 'shared_identity' as const
       }
+      if (next.email !== current.email && await emailTaken(tx, next.email, id)) return 'email_taken' as const
       // 改密或停用后，已登录的会话和下游刷新令牌立即失效
       const revokeSessions = !!data.password || (current.status && !next.status)
       if (revokeSessions) await revokeUserRefreshTokens(tx, id)
@@ -1281,10 +1360,6 @@ export async function deleteUserAccountGlobally(userId: string) {
   await db.execute({ sql: `DELETE FROM "User" WHERE "id" = ?`, args: [userId] })
 }
 
-function userHasPasswordSet(user: { password: string | null }) {
-  return !!(user.password && user.password.trim())
-}
-
 export async function updateUserSelfProfile(
   userId: string,
   data: { name: string; email?: string; image?: string | null; avatar?: string | null }
@@ -1310,42 +1385,15 @@ export async function updateUserSelfProfile(
   return { ok: true as const }
 }
 
-export async function changeUserPassword(
-  userId: string,
-  input: { currentPassword?: string | null; newPassword: string }
-) {
-  const user = await getUserByIdGlobal(userId)
-  if (!user) return { error: 'not_found' as const }
-  const hasPw = userHasPasswordSet(user)
-  if (hasPw) {
-    const cur = input.currentPassword ?? ''
-    if (!verifyStoredPassword(user.password, cur)) return { error: 'invalid_current' as const }
-  }
+/** 调用方须先用 confirmIdentity 确认本人 */
+export async function changeUserPassword(userId: string, newPassword: string) {
   await withWriteTx(async (tx) => {
     await tx.execute({
       sql: `UPDATE "User" SET "password" = ?, "credentialVersion" = "credentialVersion" + 1, "updatedAt" = ? WHERE "id" = ?`,
-      args: [hashPassword(input.newPassword), nowIso(), userId],
+      args: [hashPassword(newPassword), nowIso(), userId],
     })
     await revokeUserRefreshTokens(tx, userId)
   })
-  return { ok: true as const }
-}
-
-export async function verifySelfDeleteAccount(
-  userId: string,
-  opts: { password?: string; confirmEmail?: string }
-): Promise<{ ok: true } | { error: 'not_found' | 'invalid' }> {
-  const user = await getUserByIdGlobal(userId)
-  if (!user) return { error: 'not_found' }
-  const hasPw = userHasPasswordSet(user)
-  if (hasPw) {
-    if (!opts.password || !verifyStoredPassword(user.password, opts.password)) return { error: 'invalid' }
-    return { ok: true }
-  }
-  const expected = user.email.trim().toLowerCase()
-  const got = opts.confirmEmail?.trim().toLowerCase() ?? ''
-  if (!got || got !== expected) return { error: 'invalid' }
-  return { ok: true }
 }
 
 export async function listSystemConfigs() {

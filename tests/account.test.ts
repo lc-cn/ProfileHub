@@ -1,0 +1,370 @@
+import { test, before, after, beforeEach, mock } from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFile, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createClient, type Client, type InValue } from '@libsql/client'
+import { NextRequest, type NextResponse } from 'next/server'
+import { decode } from 'next-auth/jwt'
+
+const issuer = 'https://idp.example.test'
+const secret = 'test-secret-32-characters-minimum-for-oauth'
+Object.assign(process.env, {
+  NEXTAUTH_URL: issuer, NEXTAUTH_SECRET: secret, SECRETS_ENCRYPTION_KEY: 'a'.repeat(64), RATE_LIMIT_PEPPER: 'b'.repeat(64),
+})
+
+type TestSession = { user: { id: string; email?: string }; authTime?: number; mfaPending?: boolean; isPlatformAdmin?: boolean } | null
+let session: TestSession = null
+let mails: { to: string; subject: string; text: string }[] = []
+let mailOn = true
+mock.module('../src/auth.ts', { namedExports: { auth: async () => session } })
+mock.module('../src/lib/mailer.ts', { namedExports: {
+  mailConfigured: () => mailOn,
+  sendMail: async (to: string, subject: string, lines: string[]) => { mails.push({ to, subject, text: lines.join('\n') }) },
+} })
+
+const start = await import('../src/app/api/auth/register/start/route.ts')
+const complete = await import('../src/app/api/auth/register/complete/route.ts')
+const githubStart = await import('../src/app/api/auth/github/start/route.ts')
+const githubCallback = await import('../src/app/api/auth/github/callback/route.ts')
+const githubUnlink = await import('../src/app/api/security/github/route.ts')
+const profile = await import('../src/app/api/profile/route.ts')
+const password = await import('../src/app/api/profile/password/route.ts')
+const emailRequest = await import('../src/app/api/profile/email/request/route.ts')
+const emailConfirm = await import('../src/app/api/profile/email/confirm/route.ts')
+const passkeyOptions = await import('../src/app/api/webauthn/register/options/route.ts')
+const passkey = await import('../src/app/api/webauthn/credentials/[id]/route.ts')
+const loginOptions = await import('../src/app/api/auth/passkey/login-options/route.ts')
+const loginVerify = await import('../src/app/api/auth/passkey/login-verify/route.ts')
+const recoveryRequest = await import('../src/app/api/auth/mfa/recovery/request/route.ts')
+const totpPrepare = await import('../src/app/api/security/mfa/totp/prepare/route.ts')
+const tenants = await import('../src/app/api/tenants/route.ts')
+const data = await import('../src/lib/data-access.ts')
+const security = await import('../src/lib/security-data-access.ts')
+const { hashPassword } = await import('../src/lib/password.ts')
+const { mailLimits, newAccountLimits, reserveRequest } = await import('../src/lib/failure-limit.ts')
+
+const globals = globalThis as unknown as { libsql?: Client }
+let db: Client
+let directory: string
+const q = (sql: string, args: InValue[] = []) => db.execute({ sql, args })
+const now = () => Math.floor(Date.now() / 1000)
+
+const csrfToken = 'csrf'
+const csrfCookie = `authjs.csrf-token=${encodeURIComponent(`${csrfToken}|${createHash('sha256').update(csrfToken + secret).digest('hex')}`)}`
+const req = (method: string, body: object = {}, cookie = csrfCookie) => new NextRequest(`${issuer}/api/test`, {
+  method, headers: { 'content-type': 'application/json', cookie, 'x-forwarded-for': '192.0.2.1' },
+  body: JSON.stringify({ csrfToken, ...body }),
+})
+const ctx = (id: string) => ({ params: Promise.resolve({ id }) })
+const as = (id: string, extra: object = {}) => { session = { user: { id, email: `${id}@example.test` }, ...extra } }
+const linkToken = (mail: { text: string }) => new URL(/https:\/\/\S+token=\S+/.exec(mail.text)![0]).searchParams.get('token')!
+async function sessionOf(res: NextResponse) {
+  const name = '__Secure-authjs.session-token'
+  const token = res.cookies.get(name)?.value
+  return token ? decode({ token, secret, salt: name }) : null
+}
+const addPasskey = (id: string, userId: string, canLogin = 1) => q(
+  'INSERT INTO "WebAuthnCredential" (id,"userId","credentialId","publicKey",counter,"canLogin","canMfa") VALUES (?,?,?,?,0,?,1)',
+  [id, userId, `cred-${id}`, 'x', canLogin])
+
+before(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'profilehub-account-'))
+  db = createClient({ url: `file:${join(directory, 'test.db')}` }); globals.libsql = db
+  await db.executeMultiple(await readFile(new URL('../sql/schema.sql', import.meta.url), 'utf8'))
+})
+beforeEach(async () => {
+  for (const t of ['User', 'EmailToken', 'RateLimitBucket', 'WebAuthnChallenge']) await q(`DELETE FROM "${t}"`)
+  // alice 有密码，bob 没有任何密码
+  await q('INSERT INTO "User" (id,name,email,password) VALUES (?,?,?,?)', ['alice', 'Alice', 'alice@example.test', hashPassword('alice-password')])
+  await q('INSERT INTO "User" (id,name,email) VALUES (?,?,?)', ['bob', 'Bob', 'bob@example.test'])
+  session = null
+  mails = []
+  mailOn = true
+  Object.assign(process.env, { GITHUB_CLIENT_ID: 'gh-client', GITHUB_CLIENT_SECRET: 'gh-secret' })
+  delete process.env.REGISTRATION_OPEN
+  delete process.env.ALLOW_SELF_SERVICE_TENANT_CREATE
+})
+after(async () => { mock.restoreAll(); db?.close(); delete globals.libsql; if (directory) await rm(directory, { recursive: true, force: true }) })
+
+test('registration creates a verified account without organization or roles, once per link', async () => {
+  const res = await start.POST(req('POST', { email: ' New@Example.test ', callbackUrl: '/oauth/authorize?client_id=x' }))
+  assert.equal(res.status, 200)
+  assert.equal(await data.findUserByEmail('new@example.test'), null)
+  assert.equal(mails[0].to, 'new@example.test')
+  const token = linkToken(mails[0])
+  assert.equal((await q('SELECT * FROM "EmailToken" WHERE "tokenHash" = ?', [token])).rows.length, 0)
+
+  assert.equal((await complete.POST(req('POST', { token, name: 'New', password: 'short' }))).status, 400)
+  const body = { token, name: 'New', password: 'long-enough' }
+  const results = await Promise.all([complete.POST(req('POST', body)), complete.POST(req('POST', body))])
+  assert.deepEqual(results.map((r) => r.status).sort(), [201, 400])
+  const done = results.find((r) => r.status === 201)!
+  assert.equal((await done.json()).callbackUrl, '/oauth/authorize?client_id=x')
+
+  const user = (await data.findUserByEmail('NEW@example.test'))!
+  assert.ok(user.emailVerified)
+  assert.equal(user.email, 'new@example.test')
+  const claims = (await sessionOf(done))!
+  assert.deepEqual([claims.sub, claims.currentTenantId, claims.isPlatformAdmin], [user.id, null, false])
+  for (const table of ['UserTenant', 'UserRole']) assert.equal((await q(`SELECT 1 FROM "${table}" WHERE "userId" = ?`, [user.id])).rows.length, 0)
+
+  as(user.id)
+  assert.equal((await tenants.POST(req('POST', { name: 'Mine' }))).status, 403)
+})
+
+test('registration does not reveal whether an email already has an account', async () => {
+  const fresh = await start.POST(req('POST', { email: 'fresh@example.test' }))
+  const taken = await start.POST(req('POST', { email: 'ALICE@example.test' }))
+  assert.deepEqual([fresh.status, await fresh.text()], [taken.status, await taken.text()])
+  assert.equal(mails.length, 2)
+  assert.ok(!mails[1].text.includes('token='))
+})
+
+test('registration is rate limited, needs mail, and can be closed', async () => {
+  for (let i = 0; i < 3; i++) assert.equal((await start.POST(req('POST', { email: 'spam@example.test' }))).status, 200)
+  assert.equal((await start.POST(req('POST', { email: 'SPAM@example.test' }))).status, 429)
+  assert.equal(mails.length, 3)
+  const results = await Promise.all(Array.from({ length: 14 }, (_, i) => reserveRequest(mailLimits(`u${i}@example.test`, '198.51.100.7'))))
+  assert.equal(results.filter(Boolean).length, 10)
+  assert.equal((await start.POST(req('POST', { email: 'x@example.test' }, ''))).status, 400)
+  mailOn = false
+  assert.equal((await start.POST(req('POST', { email: 'x@example.test' }))).status, 403)
+  mailOn = true
+  process.env.REGISTRATION_OPEN = 'false'
+  assert.equal((await start.POST(req('POST', { email: 'x@example.test' }))).status, 403)
+})
+
+test('one source cannot use up the limits for everyone, and a throttled link stays usable', async () => {
+  const from = (ip: string, body: object) => {
+    const r = req('POST', body)
+    r.headers.set('x-forwarded-for', ip)
+    return r
+  }
+  for (let i = 0; i < 101; i++) await start.POST(from('203.0.113.9', { email: `u${i}@example.test` }))
+  assert.equal(mails.length, 10)
+  assert.equal((await start.POST(from('198.51.100.1', { email: 'honest@example.test' }))).status, 200)
+  const body = { token: linkToken(mails.at(-1)!), name: 'Honest', password: 'long-enough' }
+
+  for (let i = 0; i < 101; i++) {
+    assert.equal((await complete.POST(from('203.0.113.9', { ...body, token: 'bogus' }))).status, 400)
+  }
+  for (let i = 0; i < 20; i++) await reserveRequest(newAccountLimits('203.0.113.9'))
+  assert.equal((await complete.POST(from('203.0.113.9', body))).status, 429)
+  assert.equal((await complete.POST(from('198.51.100.1', body))).status, 201)
+})
+
+test('passkey sign-in fails the same way whether or not the account has one', async () => {
+  await addPasskey('login', 'alice')
+  const outcomes = []
+  for (const email of ['alice@example.test', 'bob@example.test', 'nobody@example.test']) {
+    const { challengeId, options } = await (await loginOptions.POST(req('POST', { email }))).json()
+    const id = options.allowCredentials[0].id
+    for (const credential of [{ id: 'bogus' }, { id, rawId: id, type: 'public-key', response: {} }]) {
+      const again = credential.id === 'bogus' ? challengeId : (await (await loginOptions.POST(req('POST', { email }))).json()).challengeId
+      const res = await loginVerify.POST(req('POST', { challengeId: again, credential }))
+      outcomes.push(`${res.status} ${await res.text()}`)
+    }
+  }
+  assert.deepEqual(new Set(outcomes).size, 1, outcomes.join('\n'))
+})
+
+test('two-step recovery sends a link, or says it cannot', async () => {
+  await security.upsertUserMfaRow('bob', { mfaEnabled: true })
+  as('bob', { mfaPending: true })
+  assert.equal((await recoveryRequest.POST(req('POST'))).status, 200)
+  assert.equal(mails[0].to, 'bob@example.test')
+  assert.equal(await security.consumeMfaRecoveryToken(security.hashRecoveryToken(linkToken(mails[0]))), 'bob')
+  mailOn = false
+  process.env.MFA_RECOVERY_LOG_ONLY = '0'
+  assert.equal((await recoveryRequest.POST(req('POST'))).status, 503)
+  delete process.env.MFA_RECOVERY_LOG_ONLY
+})
+
+test('organization admins cannot reuse an email in another letter case', async () => {
+  await q(`INSERT INTO "Tenant" (id,name,slug) VALUES ('org','Org','org')`)
+  assert.equal(await data.createUser({ tenantId: 'org', name: 'X', email: 'ALICE@example.test' }, { userId: 'nobody' }), null)
+  const user = (await data.createUser({ tenantId: 'org', name: 'X', email: 'x@example.test' }, { userId: 'nobody' }))!
+  const change = (email: string) => data.updateUser(user.id, 'org', { name: 'X', email }, 'admin')
+  assert.deepEqual(await change('BOB@example.test'), { ok: false, error: 'email_taken' })
+  assert.equal((await change('X@example.test')).ok, true)
+  await q(`DELETE FROM "Tenant"`)
+})
+
+/** 模拟 GitHub 的响应，走完一次往返 */
+type GithubUser = { id: number; login?: string; emails?: { email: string; primary: boolean; verified: boolean }[] }
+async function github(user: GithubUser, body: object = {}, change: (url: URL) => void = () => {}) {
+  const started = await githubStart.POST(req('POST', body))
+  if (started.status !== 200) return started
+  const auth = new URL((await started.json()).url)
+  assert.equal(auth.searchParams.get('prompt'), 'select_account')
+  const flow = started.cookies.get('profilehub.github-login')!
+  mock.method(globalThis, 'fetch', async (input: string | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (url.endsWith('/access_token')) {
+      const sent = new URLSearchParams(String(init?.body))
+      assert.equal(createHash('sha256').update(sent.get('code_verifier')!).digest('base64url'), auth.searchParams.get('code_challenge'))
+      return Response.json({ access_token: 'gh-token' })
+    }
+    if (url.endsWith('/user')) return Response.json({ login: 'octo', ...user })
+    if (url.endsWith('/user/emails')) return Response.json(user.emails ?? [])
+    throw new Error(url)
+  })
+  const back = new URL(`${issuer}/api/auth/github/callback?code=c`)
+  back.searchParams.set('state', auth.searchParams.get('state')!)
+  change(back)
+  return githubCallback.GET(new NextRequest(back, { headers: { cookie: `${flow.name}=${flow.value}`, 'x-forwarded-for': '192.0.2.1' } }))
+}
+const verified = (email: string) => [{ email, primary: true, verified: true }]
+const target = (res: Response) => new URL(res.headers.get('location')!)
+
+test('first GitHub sign-in creates an account, later ones return to it even if the email changes', async () => {
+  const first = await github({ id: 7, emails: verified('Octo@Example.test') }, { callbackUrl: '/profile' })
+  assert.equal(target(first).pathname, '/profile')
+  const id = (await sessionOf(first))!.sub
+  assert.ok((await data.findUserByEmail('octo@example.test'))?.emailVerified)
+  const again = await github({ id: 7, emails: verified('alice@example.test') })
+  assert.equal((await sessionOf(again))!.sub, id)
+  await q('UPDATE "User" SET "status" = 0 WHERE "id" = ?', [id!])
+  const disabled = await github({ id: 7 })
+  assert.equal(await sessionOf(disabled), null)
+})
+
+test('GitHub sign-in never merges into an existing account by email', async () => {
+  const res = await github({ id: 8, emails: verified('ALICE@example.test') })
+  assert.equal(target(res).searchParams.get('error'), 'github_email_taken')
+  assert.equal(await sessionOf(res), null)
+  assert.equal((await q('SELECT 1 FROM "Account"')).rows.length, 0)
+
+  const unverified = await github({ id: 9, emails: [{ email: 'z@example.test', primary: true, verified: false }] })
+  assert.equal(target(unverified).searchParams.get('error'), 'github_no_email')
+  process.env.REGISTRATION_OPEN = 'false'
+  assert.equal(target(await github({ id: 9, emails: verified('z@example.test') })).searchParams.get('error'), 'github_no_account')
+})
+
+test('GitHub callback rejects a foreign state and off-site destinations', async () => {
+  const res = await github({ id: 7, emails: verified('octo@example.test') }, {}, (url) => url.searchParams.set('state', 'other'))
+  assert.equal(target(res).searchParams.get('error'), 'github_expired')
+  assert.equal(await sessionOf(res), null)
+  const offsite = await github({ id: 7, emails: verified('octo@example.test') }, { callbackUrl: '/.//evil.example/' })
+  assert.equal(target(offsite).href, `${issuer}/`)
+})
+
+test('GitHub sign-in still requires the second step when it is enabled', async () => {
+  await q(`INSERT INTO "Account" (id,"userId",type,provider,"providerAccountId") VALUES ('a','alice','oauth','github','7')`)
+  await security.upsertUserMfaRow('alice', { mfaEnabled: true })
+  const res = await github({ id: 7 }, { callbackUrl: '/profile' })
+  assert.equal(target(res).pathname, '/mfa')
+  assert.equal((await sessionOf(res))!.mfaPending, true)
+})
+
+test('linking GitHub needs the owner, stays with whoever started it, and keeps one sign-in method', async () => {
+  assert.equal((await githubStart.POST(req('POST', { intent: 'link' }))).status, 401)
+  as('alice', { authTime: now() })
+  assert.equal((await github({ id: 7 }, { intent: 'link', password: 'wrong' })).status, 400)
+  const swapped = await github({ id: 7 }, { intent: 'link', password: 'alice-password' }, () => as('bob'))
+  assert.equal(target(swapped).searchParams.get('github'), 'github_expired')
+  as('alice')
+  assert.equal(target(await github({ id: 7 }, { intent: 'link', password: 'alice-password' })).searchParams.get('github'), 'linked')
+  assert.equal(target(await github({ id: 8 }, { intent: 'link', password: 'alice-password' })).searchParams.get('github'), 'github_already_linked')
+  as('bob', { authTime: now() })
+  assert.equal(target(await github({ id: 7 }, { intent: 'link' })).searchParams.get('github'), 'github_in_use')
+  assert.equal(target(await github({ id: 9 }, { intent: 'link' })).searchParams.get('github'), 'linked')
+  assert.equal((await githubUnlink.DELETE(req('DELETE'))).status, 409)
+  await addPasskey('mfa-only', 'bob', 0)
+  assert.equal((await githubUnlink.DELETE(req('DELETE'))).status, 409)
+  await addPasskey('login', 'bob')
+  assert.equal((await githubUnlink.DELETE(req('DELETE'))).status, 200)
+  // 现在通行密钥是最后一种方式
+  assert.equal((await passkey.DELETE(req('DELETE'), ctx('login'))).status, 409)
+  assert.equal((await passkey.PATCH(req('PATCH', { canLogin: false }), ctx('login'))).status, 409)
+  assert.equal((await passkey.DELETE(req('DELETE'), ctx('mfa-only'))).status, 200)
+})
+
+test('changing sign-in methods needs the password, or a recent sign-in for accounts without one', async () => {
+  const attempts = (extra: object) => Promise.all([
+    passkeyOptions.POST(req('POST', { canLogin: true, ...extra })),
+    totpPrepare.POST(req('POST', extra)),
+    profile.PATCH(req('PATCH', { name: 'N', email: 'next@example.test', ...extra })),
+  ].map(async (r) => (await r).status))
+
+  as('bob')
+  assert.deepEqual(await attempts({}), [403, 403, 403])
+  as('bob', { authTime: now() - 601 })
+  assert.deepEqual(await attempts({ password: '' }), [403, 403, 403])
+  assert.equal((await password.PUT(req('PUT', { newPassword: 'stolen-session' }))).status, 403)
+  assert.equal((await profile.DELETE(req('DELETE', { confirmEmail: 'bob@example.test' }))).status, 403)
+  as('bob', { authTime: now() - 60 })
+  assert.deepEqual(await attempts({}), [200, 200, 200])
+
+  // 有密码的账号，刚登录过也要输入密码
+  as('alice', { authTime: now() })
+  assert.deepEqual(await attempts({}), [400, 400, 400])
+  assert.deepEqual(await attempts({ password: 'alice-password' }), [200, 200, 200])
+  assert.equal((await password.PUT(req('PUT', { currentPassword: 'x', newPassword: 'new-password' }))).status, 400)
+  assert.equal((await password.PUT(req('PUT', { currentPassword: 'alice-password', newPassword: 'new-password' }))).status, 200)
+  for (let i = 0; i < 10; i++) await passkeyOptions.POST(req('POST', { canLogin: true, password: 'guess' }))
+  assert.equal((await passkeyOptions.POST(req('POST', { canLogin: true, password: 'new-password' }))).status, 429)
+})
+
+test('a new email takes effect only after its owner confirms while signed in as the requester', async () => {
+  as('bob', { authTime: now() })
+  const res = await profile.PATCH(req('PATCH', { name: 'Bob', email: 'New-Bob@example.test' }))
+  assert.equal((await res.json()).emailPending, 'New-Bob@example.test')
+  assert.equal((await data.getUserByIdGlobal('bob'))!.email, 'bob@example.test')
+  const token = linkToken(mails[0])
+  as('alice')
+  assert.equal((await emailConfirm.POST(req('POST', { token }))).status, 400)
+  as('bob')
+  assert.equal((await emailConfirm.POST(req('POST', { token }))).status, 200)
+  const bob = (await data.getUserByIdGlobal('bob'))!
+  assert.deepEqual([bob.email, !!bob.emailVerified], ['new-bob@example.test', true])
+  assert.equal(mails.at(-1)!.to, 'bob@example.test')
+  assert.equal((await emailConfirm.POST(req('POST', { token }))).status, 400)
+
+  // 邮箱已属于别人：响应相同，但邮件里没有链接
+  as('bob', { authTime: now() })
+  const taken = await profile.PATCH(req('PATCH', { name: 'Bob', email: 'alice@example.test' }))
+  assert.equal(taken.status, 200)
+  assert.ok(!mails.at(-1)!.text.includes('token='))
+
+  as('alice')
+  assert.equal((await emailRequest.POST(req('POST'))).status, 200)
+  assert.equal((await emailConfirm.POST(req('POST', { token: linkToken(mails.at(-1)!) }))).status, 200)
+  assert.ok((await data.getUserByIdGlobal('alice'))!.emailVerified)
+})
+
+test('passkey sign-in options look the same for unknown emails and lead nowhere', async () => {
+  await addPasskey('login', 'alice')
+  const ask = async (email: string) => {
+    const res = await loginOptions.POST(req('POST', { email }))
+    assert.equal(res.status, 200)
+    return res.json()
+  }
+  const real = await ask('alice@example.test')
+  const unknown = await ask('nobody@example.test')
+  assert.deepEqual(Object.keys(unknown.options).sort(), Object.keys(real.options).sort())
+  assert.equal(unknown.options.allowCredentials.length, 1)
+  assert.equal((await ask('nobody@example.test')).options.allowCredentials[0].id, unknown.options.allowCredentials[0].id)
+  const res = await loginVerify.POST(req('POST', { challengeId: unknown.challengeId, credential: { id: 'cred-login' } }))
+  assert.equal(res.status, 400)
+})
+
+test('two-step recovery never removes the only way to sign in', async () => {
+  await addPasskey('login', 'bob')
+  await addPasskey('mfa', 'bob', 0)
+  await addPasskey('alice-key', 'alice')
+  await security.nuclearMfaRecoveryForUser('bob')
+  await security.nuclearMfaRecoveryForUser('alice')
+  const left = (await q('SELECT id,"canMfa" FROM "WebAuthnCredential"')).rows.map((r) => [r.id, Number(r.canMfa)])
+  assert.deepEqual(left, [['login', 0]])
+})
+
+test('emails differing only in case are treated as the same address', async () => {
+  assert.equal(await data.registerAccount({ name: 'X', email: 'Alice@Example.test' }), null)
+  await q(`INSERT INTO "User" (id,name,email) VALUES ('dup','Dup','ALICE@example.test')`)
+  assert.equal((await data.findUserByEmail('ALICE@example.test'))!.id, 'dup')
+  assert.equal((await data.findUserByEmail('alice@example.test'))!.id, 'alice')
+  assert.equal(await data.findUserByEmail('Alice@Example.test'), null)
+})

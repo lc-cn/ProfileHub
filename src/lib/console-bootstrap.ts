@@ -57,8 +57,10 @@ export async function bootstrapConsoleForTenant(db: BatchExecutor, tenantId: str
     },
     {
       sql: `INSERT OR IGNORE INTO "Role" ("id","name","code","description","tenantId","applicationId","createdAt","updatedAt")
-            SELECT ?,?,?,?,"tenantId","id",?,? FROM "Application" WHERE "tenantId" = ? AND "code" = ?`,
-      args: [id(), CONSOLE_ADMIN_ROLE_NAME, CONSOLE_ADMIN_ROLE_CODE, '拥有本组织的全部控制台权限', now, now, ...consoleApp],
+            SELECT ?, CASE WHEN EXISTS (SELECT 1 FROM "Role" x WHERE x."applicationId" = a."id" AND x."name" = ?) THEN ? ELSE ? END,
+              ?,?,a."tenantId",a."id",?,? FROM "Application" a WHERE a."tenantId" = ? AND a."code" = ?`,
+      // 旧组织可能另有同名但已被删减权限的角色，此时换一个名称
+      args: [id(), CONSOLE_ADMIN_ROLE_NAME, `${CONSOLE_ADMIN_ROLE_NAME}（内置）`, CONSOLE_ADMIN_ROLE_NAME, CONSOLE_ADMIN_ROLE_CODE, '拥有本组织的全部控制台权限', now, now, ...consoleApp],
     },
     ...CONSOLE_PERMISSION_CATALOG.flatMap((feature) => [
       {
@@ -91,13 +93,14 @@ export async function bootstrapConsoleForTenant(db: BatchExecutor, tenantId: str
   ])
 }
 
-/** 找出还没有控制台应用的组织并补齐；已自行调整过权限的组织不受影响。 */
+/** 找出还没有控制台应用或内置管理员角色的组织并补齐；已有内置角色的组织不受影响。 */
 export async function bootstrapMissingConsoles(db: Client, opts: { apply: boolean }): Promise<{ id: string; name: string }[]> {
   const { rows } = await db.execute({
     sql: `SELECT t."id", t."name", ut."userId" FROM "Tenant" t
           JOIN "UserTenant" ut ON ut."tenantId" = t."id" AND ut."tenantRole" = 'owner'
-          WHERE NOT EXISTS (SELECT 1 FROM "Application" a WHERE a."tenantId" = t."id" AND a."code" = ?)`,
-    args: [CONSOLE_APPLICATION_CODE],
+          WHERE NOT EXISTS (SELECT 1 FROM "Application" a JOIN "Role" r ON r."applicationId" = a."id" AND r."code" = ?
+            WHERE a."tenantId" = t."id" AND a."code" = ?)`,
+    args: [CONSOLE_ADMIN_ROLE_CODE, CONSOLE_APPLICATION_CODE],
   })
   if (opts.apply) {
     for (const row of rows) {

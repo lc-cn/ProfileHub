@@ -96,7 +96,7 @@ Issue #9 验收项中需**组织内人工**完成的部分，在此留痕；完�
 下列变量在代码中的**未设置时的默认行为**与「关闭值」约定见 `src/lib/rbac-env.ts`、`src/lib/tenant-policy.ts`、`src/lib/wave3-env.ts` 及 `[.env.example](../.env.example)`。
 
 **关闭值**（对 RBAC 与 FEATURE 类）：`0` / `false` / `no` / `off`（不区分大小写，trim 后比较）。  
-`**ALLOW_SELF_SERVICE_TENANT_CREATE`**：仅当为上述关闭值之一时为禁止；**未设置或其它字符串视为允许**（与演示默认一致，生产须显式配置）。
+`**ALLOW_SELF_SERVICE_TENANT_CREATE`**：设为 `true`（或 `1` / `yes` / `on`）时所有人可以新建组织，设为关闭值时全部禁止；**未设置时只有平台管理员可以**。
 
 ### 4.1 各环境推荐默认值
 
@@ -104,7 +104,7 @@ Issue #9 验收项中需**组织内人工**完成的部分，在此留痕；完�
 | 变量                                 | dev（本地/实验）          | staging                  | prod                                                    |
 | ---------------------------------- | ------------------- | ------------------------ | ------------------------------------------------------- |
 | `ENFORCE_RBAC_ON_WRITE`            | `true`；仅排障时临时 `off` | `true`                   | `**true`**（非必要不设为关闭）                                    |
-| `ALLOW_SELF_SERVICE_TENANT_CREATE` | 按需：`true` 便于联调      | 与 prod 策略一致或 `true` 用于验收 | `**false**`（或 `off`）：组织创建走审批/运维；若业务明确要求自助则 `true` 并记录风险 |
+| `ALLOW_SELF_SERVICE_TENANT_CREATE` | 按需：`true` 便于联调      | 与 prod 策略一致或 `true` 用于验收 | 不设置：只有平台管理员可以新建；若业务明确要求自助则 `true` 并记录风险 |
 | `FEATURE_INVITES`                  | 按需                  | 与 prod 一致                | `**true**` 或 `**off**`：按是否上线邀请能力；关闭则相关 API 不可用          |
 | `FEATURE_OWNER_TRANSFER`           | 按需                  | 与 prod 一致                | `**true**` 或 `**off**`：按是否上线 owner 移交；高敏环境可先 `off`      |
 
