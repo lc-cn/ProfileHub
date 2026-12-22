@@ -4,15 +4,15 @@ import { verifyAuthCsrf } from '@/lib/auth-csrf'
 import { findUserByEmail, getUserByIdGlobal } from '@/lib/data-access'
 import { getAppBaseUrl } from '@/lib/webauthn-rp'
 import { clientIpFromHeaders } from '@/lib/client-ip'
-import { failureLimitExceeded, passwordFailureLimits, recordFailure } from '@/lib/failure-limit'
-import { verifyStoredPassword } from '@/lib/password'
+import { failureLimitExceeded, mailLimits, passwordFailureLimits, recordFailure, reserveRequest } from '@/lib/failure-limit'
+import { mailConfigured, sendMail } from '@/lib/mailer'
+import { verifyLoginPassword } from '@/lib/password'
 import { getUserMfaRow, hashRecoveryToken, insertMfaRecoveryToken, newRecoveryPlainToken } from '@/lib/security-data-access'
 
-function logRecovery(email: string, link: string) {
-  // 日志中的链接等同于凭据：生产环境须显式设为 1 才输出
+/** 日志中的链接等同于凭据：生产环境须显式设为 1 才输出 */
+function recoveryLogEnabled(): boolean {
   const setting = process.env.MFA_RECOVERY_LOG_ONLY?.trim()
-  if (setting === '0' || (process.env.NODE_ENV === 'production' && setting !== '1')) return
-  console.info('[mfa-recovery]', email, link)
+  return setting !== '0' && (process.env.NODE_ENV !== 'production' || setting === '1')
 }
 
 /**
@@ -46,7 +46,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: '尝试次数过多，请稍后再试' }, { status: 429 })
       }
       const user = await findUserByEmail(email)
-      if (!user?.password || !user.status || !verifyStoredPassword(user.password, password)) {
+      const passwordOk = verifyLoginPassword(user?.password, password)
+      if (!user?.password || !user.status || !passwordOk) {
         await recordFailure(limits)
         return NextResponse.json({ error: '凭证无效' }, { status: 400 })
       }
@@ -61,15 +62,32 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '未开启 MFA' }, { status: 400 })
     }
 
+    const canMail = mailConfigured()
+    if (!canMail && !recoveryLogEnabled()) {
+      return NextResponse.json({ error: '当前无法发送恢复邮件，请联系管理员' }, { status: 503 })
+    }
+    if (!(await reserveRequest(mailLimits(user.email, clientIpFromHeaders(req.headers))))) {
+      return NextResponse.json({ error: '请求过于频繁，请稍后再试' }, { status: 429 })
+    }
+
     const plain = newRecoveryPlainToken()
     const tokenHash = hashRecoveryToken(plain)
     const expiresAt = new Date(Date.now() + 3600_000).toISOString()
     await insertMfaRecoveryToken(userId, tokenHash, expiresAt)
 
     const link = `${getAppBaseUrl()}/recover/mfa?token=${encodeURIComponent(plain)}`
-    logRecovery(user.email, link)
+    if (canMail) {
+      await sendMail(user.email, '重置两步验证 / Reset two-step verification', [
+        '打开下面的链接并确认，会关闭两步验证、移除 Passkey，并退出所有设备。1 小时内有效：',
+        'Open this link within 1 hour and confirm to turn off two-step verification, remove your passkeys, and sign out everywhere:',
+        link,
+        '如果不是你本人操作，请不要打开链接，并尽快修改密码。 If this was not you, do not open the link, and change your password.',
+      ])
+    } else {
+      console.info('[mfa-recovery]', user.email, link)
+    }
 
-    return NextResponse.json({ ok: true, message: '若邮箱服务已配置，将收到恢复链接（开发环境见服务器日志）' })
+    return NextResponse.json({ ok: true })
   } catch (e) {
     console.error(e)
     return NextResponse.json({ error: '请求失败' }, { status: 500 })

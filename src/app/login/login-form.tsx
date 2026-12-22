@@ -10,15 +10,23 @@ import { BookOpen, ChevronRight, Fingerprint } from 'lucide-react'
 import { Field, PasswordInput } from '@/components/common/field'
 import { FormAlert } from '@/components/common/form-dialog'
 import { AuthFrame } from '@/components/layout/auth-frame'
+import { GithubButton } from '@/components/oauth/github-button'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useErrorText } from '@/hooks/use-error-text'
 import { useI18n } from '@/i18n/context'
+import { zh } from '@/i18n/messages/zh'
 import { localCallbackUrl } from '@/lib/local-callback-url'
 import { requestJson, RequestError } from '@/lib/request-json'
 
-export function LoginForm() {
+function urlErrorKey(code: string): string {
+  if (code === 'CredentialsSignin') return 'login.errorCredentials'
+  if (code === 'too_many_attempts') return 'login.errorTooMany'
+  return code in zh.githubErrors ? `githubErrors.${code}` : 'login.errorGeneric'
+}
+
+export function LoginForm({ githubEnabled, registerEnabled }: { githubEnabled: boolean; registerEnabled: boolean }) {
   const { t } = useI18n()
   const errorText = useErrorText()
   const searchParams = useSearchParams()
@@ -30,7 +38,7 @@ export function LoginForm() {
   // undefined 表示还没提交过，此时显示地址里带回来的错误
   const [error, setError] = useState<string>()
   const shownError =
-    error ?? (urlError ? t(urlError === 'CredentialsSignin' ? 'login.errorCredentials' : 'login.errorGeneric') : '')
+    error ?? (urlError ? t(urlErrorKey(urlError)) : '')
 
   async function signInWithPassword(e: React.FormEvent) {
     e.preventDefault()
@@ -146,6 +154,31 @@ export function LoginForm() {
           </form>
         </TabsContent>
       </Tabs>
+      {githubEnabled ? (
+        <>
+          <div className="my-5 flex items-center gap-3 text-[0.8125rem] text-muted-foreground" aria-hidden>
+            <span className="h-px flex-1 bg-border" />{t('login.orDivider')}<span className="h-px flex-1 bg-border" />
+          </div>
+          <GithubButton
+            className="w-full"
+            label={t('login.oauthGithub')}
+            request={{ intent: 'login', callbackUrl: searchParams.get('callbackUrl') ?? undefined, reauth: searchParams.get('reauth') === '1' }}
+            disabled={busy}
+            onError={setError}
+          />
+        </>
+      ) : null}
+      {registerEnabled ? (
+        <p className="mt-5 text-center text-sm text-muted-foreground">
+          {t('register.noAccount')}{' '}
+          <Link
+            href={searchParams.get('callbackUrl') ? `/register?callbackUrl=${encodeURIComponent(searchParams.get('callbackUrl')!)}` : '/register'}
+            className="text-foreground underline underline-offset-4"
+          >
+            {t('register.create')}
+          </Link>
+        </p>
+      ) : null}
       <p className="mt-5 text-center text-sm">
         <Link href="/recover/mfa" className="text-muted-foreground underline underline-offset-4 hover:text-foreground">
           {t('login.recoveryLink')}
