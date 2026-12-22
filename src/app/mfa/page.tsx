@@ -61,8 +61,14 @@ export default function MfaPage() {
 
   const requestRecovery = () =>
     run('recovery', async (csrfToken) => {
-      const data = await requestJson<{ message?: string }>('/api/auth/mfa/recovery/request', { method: 'POST', body: { csrfToken } })
-      toast({ title: data.message ?? t('mfa.recoveryRequested') })
+      try {
+        await requestJson('/api/auth/mfa/recovery/request', { method: 'POST', body: { csrfToken } })
+        toast({ title: t('mfa.recoveryWaiting') })
+      } catch (failure) {
+        if (!(failure instanceof RequestError && failure.code === 'password_required')) throw failure
+        // 有密码的账号要先输入邮箱和密码
+        router.push('/recover/mfa')
+      }
     })
 
   return (

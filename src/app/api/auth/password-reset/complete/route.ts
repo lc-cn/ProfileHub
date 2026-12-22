@@ -6,7 +6,7 @@ import { sendMail } from '@/lib/mailer'
 import { spendMfaCode } from '@/lib/mfa-code'
 import { parseJsonBody, resetPasswordBody } from '@/lib/request-schemas'
 import { runAfter } from '@/lib/run-after'
-import { clearMfaAttempts, getUserMfaRow, insertSecurityAudit, reserveMfaAttempt } from '@/lib/security-data-access'
+import { getUserMfaRow, insertSecurityAudit, onMfaPassed, reserveMfaAttempt } from '@/lib/security-data-access'
 import { getAppBaseUrl } from '@/lib/webauthn-rp'
 
 /**
@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
       if (!mfa || !(await spendMfaCode(link.userId, mfa, /^\d{6}$/.test(code) ? 'totp' : 'backup', code))) {
         return NextResponse.json({ error: '动态码或备份码不正确' }, { status: 400 })
       }
-      await clearMfaAttempts(link.userId)
+      await onMfaPassed(link.userId)
     }
     const result = await resetPasswordWithToken(data.token, data.password, link.mfaRequired)
     if (!result) return NextResponse.json({ error: '链接已失效，请重新申请' }, { status: 400 })

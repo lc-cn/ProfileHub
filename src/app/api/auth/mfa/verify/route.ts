@@ -10,11 +10,11 @@ import { requireMfaPendingSession } from '@/lib/mfa-session-gate'
 import { spendMfaCode } from '@/lib/mfa-code'
 import { clearSessionCookieOnResponse } from '@/lib/session-cookie-set'
 import {
-  clearMfaAttempts,
   consumeWebAuthnChallenge,
   getUserMfaRow,
   getWebAuthnCredentialByCredentialId,
   mfaFailIncrementAndCheckRevoke,
+  onMfaPassed,
   reserveMfaAttempt,
   updateWebAuthnCredentialCounter,
 } from '@/lib/security-data-access'
@@ -109,7 +109,7 @@ export async function POST(req: NextRequest) {
       return onFail()
     }
 
-    await clearMfaAttempts(userId)
+    await onMfaPassed(userId)
     const claims = await buildSessionJwtClaims(userId)
     const res = NextResponse.json({ ok: true })
     await signInOnResponse(req, res, claims)

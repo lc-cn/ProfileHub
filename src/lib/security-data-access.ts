@@ -343,8 +343,12 @@ export async function reserveMfaAttempt(userId: string, nowSec: number): Promise
   return Number(r.rows[0]?.count ?? 0) <= MFA_RATE_MAX_FAIL
 }
 
-export async function clearMfaAttempts(userId: string): Promise<void> {
-  await getDb().execute({ sql: `DELETE FROM "RateLimitBucket" WHERE "bucketKey" = ?`, args: [`mfa:user:${userId}`] })
+/** 通过两步验证后调用：清零失败次数，并取消还没使用的恢复申请 */
+export async function onMfaPassed(userId: string): Promise<void> {
+  await getDb().batch([
+    { sql: `DELETE FROM "RateLimitBucket" WHERE "bucketKey" = ?`, args: [`mfa:user:${userId}`] },
+    { sql: `DELETE FROM "MfaRecoveryToken" WHERE "userId" = ?`, args: [userId] },
+  ], 'write')
 }
 
 /** 登记已使用的 TOTP 时间步；同一验证码第二次使用时返回 false。 */
@@ -390,34 +394,47 @@ export function hashRecoveryToken(plain: string): string {
   return createHash('sha256').update(plain, 'utf8').digest('hex')
 }
 
-export async function insertMfaRecoveryToken(userId: string, tokenHash: string, expiresAtIso: string): Promise<void> {
-  const db = getDb()
-  await db.execute({ sql: `DELETE FROM "MfaRecoveryToken" WHERE "userId" = ?`, args: [userId] })
-  const id = newId()
-  await db.execute({
-    sql: `INSERT INTO "MfaRecoveryToken" ("id","userId","tokenHash","expiresAt","createdAt") VALUES (?,?,?,?,datetime('now'))`,
-    args: [id, userId, tokenHash, expiresAtIso],
+/** 没有密码的账号无法用密码确认本人，恢复链接要等这么久才能用，让本人有时间取消 */
+export const MFA_RECOVERY_WAIT_HOURS = 72
+const HAS_PASSWORD = `EXISTS (SELECT 1 FROM "User" u WHERE u."id" = "MfaRecoveryToken"."userId" AND TRIM(COALESCE(u."password",'')) <> '')`
+
+/**
+ * 登记恢复链接，之前的链接作废。`wait` 为真时链接要过等待期才能用，此后 48 小时内有效；
+ * 等待期内重复申请只换链接，不重新计时。
+ */
+export async function insertMfaRecoveryToken(userId: string, tokenHash: string, wait: boolean): Promise<{ from: Date; until: Date }> {
+  return withWriteTx(async (tx) => {
+    const now = Date.now()
+    const pending = wait ? (await tx.execute({
+      sql: `SELECT "createdAt" FROM "MfaRecoveryToken" WHERE "userId" = ? AND "usedAt" IS NULL AND datetime("expiresAt") >= datetime('now')
+            ORDER BY "createdAt" LIMIT 1`,
+      args: [userId],
+    })).rows[0] : undefined
+    const created = pending ? new Date(String(pending.createdAt)) : new Date(now)
+    const from = wait ? new Date(created.getTime() + MFA_RECOVERY_WAIT_HOURS * 3600_000) : created
+    const until = new Date(from.getTime() + (wait ? 48 : 1) * 3600_000)
+    await tx.execute({ sql: `DELETE FROM "MfaRecoveryToken" WHERE "userId" = ?`, args: [userId] })
+    await tx.execute({
+      sql: `INSERT INTO "MfaRecoveryToken" ("id","userId","tokenHash","expiresAt","createdAt") VALUES (?,?,?,?,?)`,
+      args: [newId(), userId, tokenHash, until.toISOString(), created.toISOString()],
+    })
+    return { from, until }
   })
 }
 
-export async function consumeMfaRecoveryToken(tokenHash: string): Promise<string | null> {
+/** 取出并作废恢复链接。`waiting` 表示还在等待期，链接保持不变 */
+export async function consumeMfaRecoveryToken(tokenHash: string): Promise<{ userId: string } | 'waiting' | null> {
   const db = getDb()
-  const r = await db.execute({
-    sql: `SELECT "id","userId","expiresAt","usedAt" FROM "MfaRecoveryToken" WHERE "tokenHash" = ? LIMIT 1`,
+  const usable = `"tokenHash" = ? AND "usedAt" IS NULL AND datetime("expiresAt") >= datetime('now')`
+  const used = await db.execute({
+    sql: `UPDATE "MfaRecoveryToken" SET "usedAt" = datetime('now') WHERE ${usable}
+            AND (${HAS_PASSWORD} OR datetime("createdAt") <= datetime('now', '-${MFA_RECOVERY_WAIT_HOURS} hours'))
+          RETURNING "userId"`,
     args: [tokenHash],
   })
-  const row = r.rows[0] as unknown as Record<string, unknown> | undefined
-  if (!row) return null
-  if (row.usedAt != null) return null
-  const exp = new Date(String(row.expiresAt)).getTime()
-  if (!Number.isFinite(exp) || exp < Date.now()) return null
-  const userId = String(row.userId)
-  const id = String(row.id)
-  const used = await db.execute({
-    sql: `UPDATE "MfaRecoveryToken" SET "usedAt" = datetime('now') WHERE "id" = ? AND "usedAt" IS NULL`,
-    args: [id],
-  })
-  return used.rowsAffected ? userId : null
+  if (used.rows[0]) return { userId: String(used.rows[0].userId) }
+  const left = await db.execute({ sql: `SELECT 1 FROM "MfaRecoveryToken" WHERE ${usable}`, args: [tokenHash] })
+  return left.rows.length ? 'waiting' : null
 }
 
 export async function insertSecurityAudit(userId: string | null, kind: string, meta: string | null): Promise<void> {

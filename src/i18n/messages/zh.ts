@@ -1057,6 +1057,7 @@ export const zh = {
     verifyFail: '验证失败',
     signOut: '退出并重新登录',
     requestRecovery: "发送账号恢复链接",
+    recoveryWaiting: "恢复链接已发到你的邮箱，72 小时后才能使用。期间用两步验证登录会取消申请。",
     recoveryRequested: "如果账号符合恢复条件，我们会发送恢复链接。请检查邮箱。",
   },
   recover: {
