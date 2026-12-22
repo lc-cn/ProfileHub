@@ -45,7 +45,7 @@ export default function NoTenantPage() {
 
             <div className="flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:gap-3">
               <Button variant="outline" asChild>
-                <Link href="/login">{t('noTenant.reopenLogin')}</Link>
+                <Link href="/profile">{t('noTenant.manageAccount')}</Link>
               </Button>
             </div>
           </CardContent>

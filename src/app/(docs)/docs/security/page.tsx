@@ -17,7 +17,10 @@ export default function DocsSecurityPage() {
         <h2 className="docs-article-h2">控制台登录方式</h2>
         <ul className="list-disc space-y-2 pl-5">
           <li>
-            <strong className="text-foreground">邮箱 + 密码</strong>（Credentials）：传统账号口令登录。
+            <strong className="text-foreground">邮箱 + 密码</strong>（Credentials）：可自助注册，注册时先验证邮箱。
+          </li>
+          <li>
+            <strong className="text-foreground">GitHub</strong>：首次登录会创建账号；邮箱与已有账号相同时不会自动合并，需登录后在“我的账号”中绑定。
           </li>
           <li>
             <strong className="text-foreground">Passkey（WebAuthn）</strong>：无密码或第二因素场景下的防钓鱼凭据；依赖正确的站点 origin 与 RP ID 配置（本地开发时{' '}
@@ -41,7 +44,7 @@ export default function DocsSecurityPage() {
         <p>
           备份码、恢复邮件链接等能力依赖安全的随机密钥与加密材料。生产环境应配置 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">SECRETS_ENCRYPTION_KEY</code>、
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">RATE_LIMIT_PEPPER</code> 等（见根目录{' '}
-          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">.env.example</code>）。开发环境可使用 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">MFA_RECOVERY_LOG_ONLY</code> 将恢复链接输出到日志而非真实邮件通道。
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">.env.example</code>）。开发环境可使用 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">MFA_RECOVERY_LOG_ONLY</code> 在没有配置 SMTP 时将恢复链接输出到日志。
         </p>
       </section>
 

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '@/lib/password'
 
 const requiredText = (label: string, max = 200) =>
   z.string({ error: `${label}必填` }).trim().min(1, `${label}必填`).max(max, `${label}不能超过 ${max} 个字符`)
@@ -16,9 +17,11 @@ export const permissionBody = z.object({
 })
 export const roleBody = z.object({ name: requiredText('角色名'), description, permissionIds: idList('权限列表') })
 
+export const emailField = z.string({ error: '邮箱必填' }).trim().max(320, '邮箱过长').regex(/^[^\s@]+@[^\s@]+$/, '邮箱格式不正确')
+
 const userFields = {
   name: requiredText('姓名'),
-  email: z.string({ error: '邮箱必填' }).trim().max(320, '邮箱过长').regex(/^[^\s@]+@[^\s@]+$/, '邮箱格式不正确'),
+  email: emailField,
   password: z.string({ error: '密码格式不正确' }).max(200, '密码不能超过 200 个字符').nullish(),
   avatar: z.string({ error: '头像格式不正确' }).nullish(),
   status,
@@ -27,6 +30,15 @@ const userFields = {
 export const createUserBody = z.object(userFields)
 /** tenantRole 由路由按治理规则校验并返回稳定错误码 */
 export const updateUserBody = z.object({ ...userFields, tenantRole: z.unknown().optional() })
+
+export const registerBody = z.object({
+  csrfToken: z.string({ error: '请求无效' }),
+  token: z.string({ error: '链接无效' }),
+  name: requiredText('姓名'),
+  password: z.string({ error: '密码必填' })
+    .min(MIN_PASSWORD_LENGTH, `密码至少 ${MIN_PASSWORD_LENGTH} 位`)
+    .max(MAX_PASSWORD_LENGTH, `密码不能超过 ${MAX_PASSWORD_LENGTH} 个字符`),
+})
 
 export const systemConfigBody = z.object({
   configs: z.array(z.object({

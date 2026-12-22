@@ -19,7 +19,7 @@ import {
 } from '@/lib/auth-token-mutations'
 import { clientIpFromHeaders } from '@/lib/client-ip'
 import { failureLimitExceeded, passwordFailureLimits, recordFailure } from '@/lib/failure-limit'
-import { verifyStoredPassword } from '@/lib/password'
+import { verifyLoginPassword } from '@/lib/password'
 import { LibsqlAdapter } from '@/lib/next-auth-libsql-adapter'
 import { getAuthSecret } from '@/lib/auth-secret'
 import { getSessionAccountState, getUserCredentialVersion, getUserMfaRow } from '@/lib/security-data-access'
@@ -46,7 +46,8 @@ const providers: NextAuthConfig['providers'] = [
       if ((await failureLimitExceeded(limits)) != null) throw new TooManyAttempts()
 
       const user = await findUserByEmail(email)
-      if (!user?.password || !user.status || !verifyStoredPassword(user.password, password)) {
+      const passwordOk = verifyLoginPassword(user?.password, password)
+      if (!user?.password || !user.status || !passwordOk) {
         await recordFailure(limits)
         return null
       }

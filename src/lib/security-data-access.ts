@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
+import type { Transaction } from '@libsql/client'
 import { boolFromSql, getDb, newId, nowIso } from '@/lib/db'
+import { withWriteTx } from '@/lib/db-tx'
 import {
   MFA_RATE_MAX_FAIL,
   MFA_RATE_WINDOW_SEC,
@@ -169,47 +171,73 @@ export async function insertWebAuthnCredential(params: {
   return id
 }
 
+/** 可单独用来登录的方式数量：密码、可登录的通行密钥、GitHub */
+async function countLoginMethods(tx: Transaction, userId: string): Promise<number> {
+  const r = await tx.execute({
+    sql: `SELECT (SELECT COUNT(*) FROM "User" WHERE "id" = ?1 AND TRIM(COALESCE("password",'')) <> '')
+            + (SELECT COUNT(*) FROM "WebAuthnCredential" WHERE "userId" = ?1 AND "canLogin" = 1)
+            + (SELECT COUNT(*) FROM "Account" WHERE "userId" = ?1 AND "provider" = 'github') AS n`,
+    args: [userId],
+  })
+  return Number(r.rows[0].n)
+}
+
+export type LoginMethodChange = 'ok' | 'not_found' | 'last_method'
+
 export async function updateWebAuthnCredentialFlags(
   id: string,
   userId: string,
   patch: { canLogin?: boolean; canMfa?: boolean; label?: string | null }
-): Promise<boolean> {
-  const db = getDb()
-  const sets: string[] = []
-  const args: (string | number | null)[] = []
-  if (patch.canLogin !== undefined) {
-    sets.push(`"canLogin" = ?`)
-    args.push(patch.canLogin ? 1 : 0)
-  }
-  if (patch.canMfa !== undefined) {
-    sets.push(`"canMfa" = ?`)
-    args.push(patch.canMfa ? 1 : 0)
-  }
-  if (patch.label !== undefined) {
-    sets.push(`"label" = ?`)
-    args.push(patch.label)
-  }
-  if (!sets.length) return true
-  args.push(userId, id)
-  const r = await db.execute({
-    sql: `UPDATE "WebAuthnCredential" SET ${sets.join(', ')} WHERE "userId" = ? AND "id" = ?`,
-    args,
+): Promise<LoginMethodChange> {
+  return withWriteTx(async (tx) => {
+    const cur = (await tx.execute({
+      sql: `SELECT "canLogin","canMfa","label" FROM "WebAuthnCredential" WHERE "id" = ? AND "userId" = ?`, args: [id, userId],
+    })).rows[0]
+    if (!cur) return 'not_found'
+    if (patch.canLogin === false && boolFromSql(cur.canLogin) && (await countLoginMethods(tx, userId)) <= 1) return 'last_method'
+    await tx.execute({
+      sql: `UPDATE "WebAuthnCredential" SET "canLogin" = ?, "canMfa" = ?, "label" = ? WHERE "id" = ? AND "userId" = ?`,
+      args: [
+        (patch.canLogin ?? boolFromSql(cur.canLogin)) ? 1 : 0,
+        (patch.canMfa ?? boolFromSql(cur.canMfa)) ? 1 : 0,
+        patch.label === undefined ? cur.label : patch.label,
+        id, userId,
+      ],
+    })
+    return 'ok'
   })
-  return (r.rowsAffected ?? 0) > 0
 }
 
-export async function deleteWebAuthnCredential(id: string, userId: string): Promise<boolean> {
-  const db = getDb()
-  const r = await db.execute({
-    sql: `DELETE FROM "WebAuthnCredential" WHERE "id" = ? AND "userId" = ?`,
-    args: [id, userId],
+/** 删除后至少要保留一种登录方式，否则本人再也进不来 */
+export async function deleteWebAuthnCredential(id: string, userId: string): Promise<LoginMethodChange> {
+  return withWriteTx(async (tx) => {
+    const cur = (await tx.execute({
+      sql: `SELECT "canLogin" FROM "WebAuthnCredential" WHERE "id" = ? AND "userId" = ?`, args: [id, userId],
+    })).rows[0]
+    if (!cur) return 'not_found'
+    if (boolFromSql(cur.canLogin) && (await countLoginMethods(tx, userId)) <= 1) return 'last_method'
+    await tx.execute({ sql: `DELETE FROM "WebAuthnCredential" WHERE "id" = ? AND "userId" = ?`, args: [id, userId] })
+    return 'ok'
   })
-  return (r.rowsAffected ?? 0) > 0
 }
 
-export async function deleteAllWebAuthnCredentialsForUser(userId: string): Promise<void> {
-  const db = getDb()
-  await db.execute({ sql: `DELETE FROM "WebAuthnCredential" WHERE "userId" = ?`, args: [userId] })
+export async function hasGithubLinked(userId: string): Promise<boolean> {
+  const r = await getDb().execute({
+    sql: `SELECT 1 FROM "Account" WHERE "userId" = ? AND "provider" = 'github'`, args: [userId],
+  })
+  return r.rows.length > 0
+}
+
+export async function unlinkGithub(userId: string): Promise<LoginMethodChange> {
+  return withWriteTx(async (tx) => {
+    const { rows } = await tx.execute({
+      sql: `SELECT 1 FROM "Account" WHERE "userId" = ? AND "provider" = 'github'`, args: [userId],
+    })
+    if (!rows.length) return 'not_found'
+    if ((await countLoginMethods(tx, userId)) <= rows.length) return 'last_method'
+    await tx.execute({ sql: `DELETE FROM "Account" WHERE "userId" = ? AND "provider" = 'github'`, args: [userId] })
+    return 'ok'
+  })
 }
 
 export async function updateWebAuthnCredentialCounter(credentialId: string, counter: number): Promise<void> {
@@ -402,7 +430,20 @@ export async function insertSecurityAudit(userId: string | null, kind: string, m
 }
 
 export async function nuclearMfaRecoveryForUser(userId: string): Promise<void> {
-  await deleteAllWebAuthnCredentialsForUser(userId)
+  await withWriteTx(async (tx) => {
+    // 既没有密码也没有 GitHub 的账号只能靠通行密钥登录：保留可登录的密钥，只取消其两步验证用途
+    const { rows } = await tx.execute({
+      sql: `SELECT 1 FROM "User" WHERE "id" = ?1 AND (TRIM(COALESCE("password",'')) <> ''
+              OR EXISTS (SELECT 1 FROM "Account" WHERE "userId" = ?1 AND "provider" = 'github'))`,
+      args: [userId],
+    })
+    if (rows.length) {
+      await tx.execute({ sql: `DELETE FROM "WebAuthnCredential" WHERE "userId" = ?`, args: [userId] })
+    } else {
+      await tx.execute({ sql: `DELETE FROM "WebAuthnCredential" WHERE "userId" = ? AND "canLogin" = 0`, args: [userId] })
+      await tx.execute({ sql: `UPDATE "WebAuthnCredential" SET "canMfa" = 0 WHERE "userId" = ?`, args: [userId] })
+    }
+  })
   await deleteUserMfaData(userId)
   await incrementUserCredentialVersion(userId)
   const db = getDb()

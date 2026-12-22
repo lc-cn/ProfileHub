@@ -1,13 +1,15 @@
 'use client'
 
 import { useState } from 'react'
-import { signOut, useSession } from 'next-auth/react'
+import { getCsrfToken, signOut, useSession } from 'next-auth/react'
 import { CircleUserRound } from 'lucide-react'
 import { Field, PasswordInput } from '@/components/common/field'
 import { FormAlert, FormDialog } from '@/components/common/form-dialog'
 import { ListSkeleton, LoadFailed } from '@/components/common/states'
 import { PageShell, PageHeader } from '@/components/layout/page-shell'
+import { ReauthNotice } from '@/components/profile/identity-notice'
 import { ProfileSecurityCard } from '@/components/profile/profile-security-card'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -28,6 +30,7 @@ type ProfileUser = {
   image: string | null
   avatar: string | null
   hasPassword: boolean
+  emailVerified: boolean
 }
 
 const tabLabels: Record<ProfileTab, string> = {
@@ -39,7 +42,7 @@ const tabLabels: Record<ProfileTab, string> = {
 
 export function ProfilePageClient({ initialTab = 'general' }: { initialTab?: ProfileTab }) {
   const { t } = useI18n()
-  const { data, failed, reload } = useResource<{ user: ProfileUser }>('/api/profile')
+  const { data, failed, reload } = useResource<{ user: ProfileUser; mailEnabled: boolean; recentSignIn: boolean }>('/api/profile')
   const [tab, setTab] = useState(initialTab)
   // 已在本页时从别处点进来（例如两步验证提示条），跟随地址里的标签
   const [linkedTab, setLinkedTab] = useState(initialTab)
@@ -63,16 +66,16 @@ export function ProfilePageClient({ initialTab = 'general' }: { initialTab?: Pro
           </TabsList>
           {/* 保留未显示的标签，切换时不丢正在填写的内容 */}
           <TabsContent value="general" forceMount className="data-[state=inactive]:hidden">
-            <ProfileForm user={user} onSaved={reload} />
+            <ProfileForm user={user} mailEnabled={data.mailEnabled} recentSignIn={data.recentSignIn} onSaved={reload} />
           </TabsContent>
           <TabsContent value="password" forceMount className="data-[state=inactive]:hidden">
-            <PasswordForm user={user} onSaved={reload} />
+            <PasswordForm user={user} recentSignIn={data.recentSignIn} onSaved={reload} />
           </TabsContent>
           <TabsContent value="security" forceMount className="data-[state=inactive]:hidden">
-            <ProfileSecurityCard hasPassword={user.hasPassword} />
+            <ProfileSecurityCard />
           </TabsContent>
           <TabsContent value="danger">
-            <DeleteAccount user={user} />
+            <DeleteAccount user={user} recentSignIn={data.recentSignIn} />
           </TabsContent>
         </Tabs>
       )}
@@ -80,7 +83,7 @@ export function ProfilePageClient({ initialTab = 'general' }: { initialTab?: Pro
   )
 }
 
-function ProfileForm({ user, onSaved }: { user: ProfileUser; onSaved: () => void }) {
+function ProfileForm({ user, mailEnabled, recentSignIn, onSaved }: { user: ProfileUser; mailEnabled: boolean; recentSignIn: boolean; onSaved: () => void }) {
   const { t } = useI18n()
   const { toast } = useToast()
   const { update: updateSession } = useSession()
@@ -89,6 +92,9 @@ function ProfileForm({ user, onSaved }: { user: ProfileUser; onSaved: () => void
   const [email, setEmail] = useState(user.email)
   const [image, setImage] = useState(user.image ?? '')
   const [avatar, setAvatar] = useState(user.avatar ?? '')
+  const [password, setPassword] = useState('')
+  const [sending, setSending] = useState(false)
+  const emailChanged = email.trim() !== user.email
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const preview = /^https:\/\//i.test(image.trim()) ? image.trim() : ''
@@ -99,20 +105,39 @@ function ProfileForm({ user, onSaved }: { user: ProfileUser; onSaved: () => void
     setSaving(true)
     setError('')
     try {
-      const data = await requestJson<{ sessionPatch?: { name: string; email: string; image: string | null } }>('/api/profile', {
+      const data = await requestJson<{ emailPending?: string | null; sessionPatch?: { name: string; email: string; image: string | null } }>('/api/profile', {
         method: 'PATCH',
-        body: { name, email, image: image.trim() || null, avatar: avatar.trim() || null },
+        body: { name, email, image: image.trim() || null, avatar: avatar.trim() || null, ...(emailChanged ? { password } : {}) },
       })
       if (data.sessionPatch) {
         const { name, email, image } = data.sessionPatch
         await updateSession({ name, email, image })
       }
-      toast({ title: t('profile.profileUpdated') })
+      setPassword('')
+      if (data.emailPending) {
+        setEmail(user.email)
+        toast({ title: t('profile.profileUpdated'), description: t('identity.emailPending', { email: data.emailPending }) })
+      } else {
+        toast({ title: t('profile.profileUpdated') })
+      }
       onSaved()
     } catch (failure) {
       setError(errorText(failure))
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function sendVerification() {
+    setSending(true)
+    setError('')
+    try {
+      await requestJson('/api/profile/email/request', { method: 'POST', body: { csrfToken: await getCsrfToken() } })
+      toast({ title: t('identity.verificationSent') })
+    } catch (failure) {
+      setError(errorText(failure))
+    } finally {
+      setSending(false)
     }
   }
 
@@ -128,6 +153,20 @@ function ProfileForm({ user, onSaved }: { user: ProfileUser; onSaved: () => void
           <Field label={t('profile.email')} required>
             {(control) => <Input {...control} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />}
           </Field>
+          {emailChanged ? (
+            user.hasPassword ? (
+              <Field label={t('profile.currentPassword')} hint={t('identity.emailNeedsPassword')} required>
+                {(control) => <PasswordInput {...control} autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />}
+              </Field>
+            ) : recentSignIn ? null : <ReauthNotice tab="general" />
+          ) : (
+            <div className="flex flex-wrap items-center gap-3">
+              <Badge variant={user.emailVerified ? 'success' : 'warning'}>{t(user.emailVerified ? 'identity.emailVerified' : 'identity.emailUnverified')}</Badge>
+              {mailEnabled && !user.emailVerified ? (
+                <Button type="button" variant="outline" size="sm" loading={sending} onClick={() => void sendVerification()}>{t('identity.sendVerification')}</Button>
+              ) : null}
+            </div>
+          )}
           <div className="flex items-end gap-3">
             <span className="app-tone-tile size-11 overflow-hidden md:size-10">
               {preview ? (
@@ -152,7 +191,7 @@ function ProfileForm({ user, onSaved }: { user: ProfileUser; onSaved: () => void
   )
 }
 
-function PasswordForm({ user, onSaved }: { user: ProfileUser; onSaved: () => void }) {
+function PasswordForm({ user, recentSignIn, onSaved }: { user: ProfileUser; recentSignIn: boolean; onSaved: () => void }) {
   const { t } = useI18n()
   const { toast } = useToast()
   const errorText = useErrorText()
@@ -162,7 +201,7 @@ function PasswordForm({ user, onSaved }: { user: ProfileUser; onSaved: () => voi
   const [checked, setChecked] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const nextError = checked && next.length < 6 ? t('profile.passwordTooShort') : undefined
+  const nextError = checked && next.length < 8 ? t('profile.passwordTooShort') : undefined
   const repeatError = checked && next !== repeat ? t('profile.passwordMismatch') : undefined
 
   async function save(e: React.FormEvent) {
@@ -170,7 +209,7 @@ function PasswordForm({ user, onSaved }: { user: ProfileUser; onSaved: () => voi
     if (saving) return
     setChecked(true)
     setError('')
-    if (next.length < 6 || next !== repeat) return
+    if (next.length < 8 || next !== repeat) return
     setSaving(true)
     try {
       await requestJson('/api/profile/password', {
@@ -198,6 +237,7 @@ function PasswordForm({ user, onSaved }: { user: ProfileUser; onSaved: () => voi
       </CardHeader>
       <CardContent>
         <form onSubmit={save} className="app-form-stack">
+          {user.hasPassword || recentSignIn ? null : <ReauthNotice tab="password" />}
           <FormAlert>{error}</FormAlert>
           {user.hasPassword ? (
             <Field label={t('profile.currentPassword')}>
@@ -217,7 +257,7 @@ function PasswordForm({ user, onSaved }: { user: ProfileUser; onSaved: () => voi
   )
 }
 
-function DeleteAccount({ user }: { user: ProfileUser }) {
+function DeleteAccount({ user, recentSignIn }: { user: ProfileUser; recentSignIn: boolean }) {
   const { t } = useI18n()
   const errorText = useErrorText()
   const [open, setOpen] = useState(false)
@@ -249,8 +289,9 @@ function DeleteAccount({ user }: { user: ProfileUser }) {
         <CardTitle className="text-danger">{t('profile.deleteAccount')}</CardTitle>
         <CardDescription>{t('profile.deleteWarning')}</CardDescription>
       </CardHeader>
-      <CardContent>
-        <Button type="button" variant="destructive" className="w-full sm:w-auto" onClick={() => setOpen(true)}>{t('profile.deleteAccount')}</Button>
+      <CardContent className="space-y-4">
+        {user.hasPassword || recentSignIn ? null : <ReauthNotice tab="danger" />}
+        <Button type="button" variant="destructive" disabled={!user.hasPassword && !recentSignIn} className="w-full sm:w-auto" onClick={() => setOpen(true)}>{t('profile.deleteAccount')}</Button>
       </CardContent>
       <FormDialog
         open={open}

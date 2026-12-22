@@ -2,16 +2,13 @@ import { NextRequest, NextResponse } from 'next/server'
 import { verifyAuthenticationResponse } from '@simplewebauthn/server'
 import type { AuthenticationResponseJSON } from '@simplewebauthn/types'
 import { verifyAuthCsrf } from '@/lib/auth-csrf'
-import { sessionCookieSecure } from '@/lib/auth-cookie'
-import { buildMfaPendingClaims, buildSessionJwtClaims } from '@/lib/auth-token-build'
-import { SESSION_MAX_AGE, setSessionTokenOnResponse } from '@/lib/session-cookie-set'
 import {
   consumeWebAuthnChallenge,
-  getUserMfaRow,
   getWebAuthnCredentialByCredentialId,
   pruneExpiredWebAuthnChallenges,
   updateWebAuthnCredentialCounter,
 } from '@/lib/security-data-access'
+import { startSession } from '@/lib/session-response'
 import { getWebAuthnExpectedOrigin, getWebAuthnRpId } from '@/lib/webauthn-rp'
 
 export async function POST(req: NextRequest) {
@@ -33,19 +30,21 @@ export async function POST(req: NextRequest) {
     if (!consumed || !consumed.metadata) {
       return NextResponse.json({ error: '挑战已过期，请重试' }, { status: 400 })
     }
+    // 以下失败一律返回同一结果，避免看出邮箱是否存在、是否有登录用的 Passkey
+    const invalid = () => NextResponse.json({ error: 'Passkey 验证失败' }, { status: 400 })
     let userId: string
     try {
       const meta = JSON.parse(consumed.metadata) as { userId?: string }
       if (!meta.userId) throw new Error('no user')
       userId = meta.userId
     } catch {
-      return NextResponse.json({ error: '挑战无效' }, { status: 400 })
+      return invalid()
     }
 
     const credId = credential.id
     const row = await getWebAuthnCredentialByCredentialId(credId)
     if (!row || row.userId !== userId || !row.canLogin) {
-      return NextResponse.json({ error: '凭据无效' }, { status: 400 })
+      return invalid()
     }
 
     const verified = await verifyAuthenticationResponse({
@@ -60,30 +59,17 @@ export async function POST(req: NextRequest) {
         transports: row.transports ? (JSON.parse(row.transports) as ('ble' | 'internal' | 'usb' | 'hybrid' | 'nfc' | 'cable' | 'smart-card')[]) : [],
       },
       requireUserVerification: false,
+    }).catch((e) => {
+      // 内容残缺或签名不符时库会抛错
+      console.warn('[passkey-login]', e)
+      return null
     })
 
-    if (!verified.verified) {
-      return NextResponse.json({ error: 'Passkey 验证失败' }, { status: 400 })
-    }
+    if (!verified?.verified) return invalid()
 
     await updateWebAuthnCredentialCounter(row.credentialId, verified.authenticationInfo.newCounter)
 
-    const mfaRow = await getUserMfaRow(userId)
-    const secure = sessionCookieSecure(req)
-    const res = NextResponse.json({
-      ok: true,
-      mfaPending: !!(mfaRow?.mfaEnabled ?? false),
-    })
-
-    if (mfaRow?.mfaEnabled) {
-      const claims = await buildMfaPendingClaims(userId)
-      await setSessionTokenOnResponse(res, claims, { secure, maxAgeSec: SESSION_MAX_AGE })
-    } else {
-      const claims = await buildSessionJwtClaims(userId)
-      await setSessionTokenOnResponse(res, claims, { secure, maxAgeSec: SESSION_MAX_AGE })
-    }
-
-    return res
+    return startSession(req, (mfaPending) => NextResponse.json({ ok: true, mfaPending }), userId)
   } catch (e) {
     console.error(e)
     return NextResponse.json({ error: 'Passkey 登录失败' }, { status: 500 })
