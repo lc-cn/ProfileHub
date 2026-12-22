@@ -29,7 +29,7 @@
 | `/api/users` | GET | — | `user:read` | |
 | `/api/users` | POST | owner / admin | `user:create` | |
 | `/api/users/[id]` | GET | — | `user:read` | |
-| `/api/users/[id]` | PUT | owner / admin | `user:update` | 含 `tenantRole`（admin↔member）时亦须满足治理规则；姓名、邮箱、密码、状态仅在账号由本组织创建、从未接受邀请或被移出组织、且不是 owner / 平台管理员时可改，其余账号仅本人可改，否则 403 `code: forbidden_shared_identity` |
+| `/api/users/[id]` | PUT | owner / admin | `user:update` | 含 `tenantRole`（admin↔member）时亦须满足治理规则；姓名、邮箱、密码、状态仅在账号由本组织创建、从未接受邀请或被移出组织、且不是 owner / 平台管理员时可改，其余账号仅本人可改（`GET /api/users` 以 `identityEditable` 标出），否则 403 `code: forbidden_shared_identity` |
 | `/api/users/[id]` | DELETE | owner / admin；不可删 owner | `user:delete` | |
 | `/api/roles` | GET | — | `role:read` | |
 | `/api/roles` | POST | — | `role:create` | |

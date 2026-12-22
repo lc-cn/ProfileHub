@@ -862,9 +862,18 @@ async function attachUserRoles(
   return users.map((u) => ({ ...withoutPassword(u), roles: byUser.get(u.id) ?? [] }))
 }
 
-export async function listUsers(tenantId: string, search: string) {
+/** 查询须带出 `membershipTenantRole` 与 `membershipCount`。规则说明见 `updateUser`。 */
+function canEditIdentity(row: Record<string, unknown>, tenantId: string, actorUserId: string): boolean {
+  if (String(row.id) === actorUserId) return true
+  return row.managedByTenantId === tenantId && Number(row.membershipCount) === 1 &&
+    !mapUserRow(row).isPlatformAdmin && row.membershipTenantRole !== 'owner'
+}
+
+const MEMBERSHIP_COUNT_SQL = `(SELECT COUNT(*) FROM "UserTenant" x WHERE x."userId" = u."id") AS "membershipCount"`
+
+export async function listUsers(tenantId: string, search: string, actorUserId: string) {
   const db = getDb()
-  let sql = `SELECT u.*, ut."tenantRole" AS "membershipTenantRole" FROM "User" u
+  let sql = `SELECT u.*, ut."tenantRole" AS "membershipTenantRole", ${MEMBERSHIP_COUNT_SQL} FROM "User" u
               INNER JOIN "UserTenant" ut ON ut."userId" = u."id" AND ut."tenantId" = ?`
   const args: SqlArgs = [tenantId]
   if (search) {
@@ -874,8 +883,9 @@ export async function listUsers(tenantId: string, search: string) {
   }
   sql += ` ORDER BY u."createdAt" DESC`
   const r = await db.execute({ sql, args })
-  const users = (r.rows as unknown as Record<string, unknown>[]).map(mapUserRowWithTenantMembership)
-  return attachUserRoles(users, tenantId)
+  const rows = r.rows as unknown as Record<string, unknown>[]
+  const users = await attachUserRoles(rows.map(mapUserRowWithTenantMembership), tenantId)
+  return users.map((u, i) => ({ ...u, identityEditable: canEditIdentity(rows[i], tenantId, actorUserId) }))
 }
 
 export async function getUserById(id: string, tenantId: string) {
@@ -999,7 +1009,7 @@ export async function updateUser(
   const error = await withWriteTx(async (tx) => {
     const found = await tx.execute({
       sql: `SELECT u.*, ut."tenantRole" AS "membershipTenantRole",
-              (SELECT COUNT(*) FROM "UserTenant" x WHERE x."userId" = u."id") AS "membershipCount"
+              ${MEMBERSHIP_COUNT_SQL}
             FROM "User" u JOIN "UserTenant" ut ON ut."userId" = u."id" AND ut."tenantId" = ?
             WHERE u."id" = ?`,
       args: [tenantId, id],
@@ -1020,10 +1030,7 @@ export async function updateUser(
       next.avatar !== current.avatar ||
       next.status !== current.status
     if (identityChanged) {
-      const isSelf = id === actorUserId
-      const sharedOrPrivileged =
-        row.managedByTenantId !== tenantId || Number(row.membershipCount) > 1 || current.isPlatformAdmin || row.membershipTenantRole === 'owner'
-      if (sharedOrPrivileged && !isSelf) return 'shared_identity' as const
+      if (!canEditIdentity(row, tenantId, actorUserId)) return 'shared_identity' as const
       // 改密或停用后，已登录的会话和下游刷新令牌立即失效
       const revokeSessions = !!data.password || (current.status && !next.status)
       if (revokeSessions) await revokeUserRefreshTokens(tx, id)

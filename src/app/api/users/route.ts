@@ -6,18 +6,20 @@ import { governanceForbiddenResponse, requireActorTenantRole } from '@/lib/gover
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
 import { createUserBody, parseJsonBody } from '@/lib/request-schemas'
-import { requireTenantId } from '@/lib/tenant-server'
+import { requireTenantId, requireUserId } from '@/lib/tenant-server'
 
 export async function GET(request: NextRequest) {
   try {
     const session = await auth()
     const tenantRes = requireTenantId(session)
     if (tenantRes instanceof Response) return tenantRes
+    const userId = requireUserId(session)
+    if (userId instanceof Response) return userId
     const rbac = await guardTenantRbac(session, tenantRes, PermissionCodes.USER_READ, request)
     if (rbac) return rbac
     const { searchParams } = new URL(request.url)
     const search = searchParams.get('search') || ''
-    const users = await listUsers(tenantRes, search)
+    const users = await listUsers(tenantRes, search, userId)
     return NextResponse.json(users)
   } catch (error) {
     console.error(error)

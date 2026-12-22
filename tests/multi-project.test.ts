@@ -239,13 +239,20 @@ test('only the organization that created an account manages it, until the person
       expiresAtIso: new Date(Date.now() + 60_000).toISOString(), emailConstraint: null })
     assert.equal((await data.consumeInvitationByPlainToken(plainToken, dana, identity.email)).ok, true)
   }
+  const editable = async (tenantId: string) => {
+    as('alice', tenantId)
+    const list = await (await users.GET(json('GET'))).json() as { id: string; identityEditable: boolean }[]
+    return Object.fromEntries(list.map((u) => [u.id, u.identityEditable]))
+  }
   assert.equal(await edit(p.tenantId, { password: 'second-password' }), 200)
+  assert.deepEqual(await editable(p.tenantId), { alice: true, [dana]: true })
 
   await data.removeUserFromTenant(p.tenantId, dana)
   await invite(other.tenantId)
   for (const change of [{ password: 'taken-over' }, { email: 'x@example.test' }, { status: false }]) {
     assert.equal(await edit(other.tenantId, change), 403)
   }
+  assert.deepEqual(await editable(other.tenantId), { alice: true, [dana]: false })
   await data.removeUserFromTenant(other.tenantId, dana)
   await invite(p.tenantId)
   assert.equal(await edit(p.tenantId, { password: 'taken-back' }), 403, '重新加入原组织也不恢复管理权')
