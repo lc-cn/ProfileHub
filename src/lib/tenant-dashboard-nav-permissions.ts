@@ -19,9 +19,7 @@ export const SIDEBAR_NAV_ACCESS = [
   { href: '/profile', labelKey: 'nav.profile' as const, requiredRead: null, showWithoutTenant: true },
   { href: '/users', labelKey: 'nav.users' as const, requiredRead: P.USER_READ, showWithoutTenant: false },
   { href: '/roles', labelKey: 'nav.roles' as const, requiredRead: P.ROLE_READ, showWithoutTenant: false },
-  { href: '/permissions', labelKey: 'nav.permissions' as const, requiredRead: P.PERM_READ, showWithoutTenant: false },
   { href: '/applications', labelKey: 'nav.applications' as const, requiredRead: P.APPLICATION_READ, showWithoutTenant: false },
-  { href: '/features', labelKey: 'nav.features' as const, requiredRead: P.FEATURE_READ, showWithoutTenant: false },
   { href: '/system-config', labelKey: 'nav.systemConfig' as const, requiredRead: P.SYSTEM_CONFIG_READ, showWithoutTenant: false },
 ] as const
 

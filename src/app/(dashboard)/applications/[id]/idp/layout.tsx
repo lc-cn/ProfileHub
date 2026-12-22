@@ -4,6 +4,6 @@ import { PermissionCodes } from '@/lib/permission-codes'
 
 export default function ApplicationIdpLayout({ children }: { children: ReactNode }) {
   return (
-    <RequireTenantRead permission={PermissionCodes.OAUTH_CLIENT_READ}>{children}</RequireTenantRead>
+    <RequireTenantRead embedded permission={PermissionCodes.OAUTH_CLIENT_READ}>{children}</RequireTenantRead>
   )
 }

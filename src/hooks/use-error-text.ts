@@ -9,7 +9,10 @@ export function useErrorText() {
   const { t } = useI18n()
   return useCallback(
     (error: unknown) => {
-      if (error instanceof RequestError && error.status !== 0) return error.message || t('ui.loadFailHint')
+      if (error instanceof RequestError && error.status !== 0) {
+        // 个别接口只返回 create_failed 这类内部代码，不直接显示
+        return (/^[a-z_]*$/.test(error.message) ? '' : error.message) || t('console.requestFailed')
+      }
       return t('ui.networkError')
     },
     [t]

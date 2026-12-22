@@ -4,7 +4,7 @@ import { DocsArticle } from '@/components/docs/docs-article'
 
 export const metadata: Metadata = {
   title: '管理控制台',
-  description: '仪表盘与各业务菜单的职责说明：用户、角色、权限、应用、功能模块，及与 RBAC 权限码的对应关系。',
+  description: '仪表盘与各业务菜单的职责说明：成员、角色、应用及其模块与权限，及与 RBAC 权限码的对应关系。',
 }
 
 export default function DocsConsolePage() {
@@ -27,9 +27,9 @@ export default function DocsConsolePage() {
       </section>
 
       <section className="space-y-4">
-        <h2 className="docs-article-h2">用户（/users）</h2>
+        <h2 className="docs-article-h2">成员（/users）</h2>
         <p>
-          在当前租户下浏览与维护用户目录：邀请或创建成员、分配业务角色、在策略允许时调整 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">tenantRole</code> 等。读操作通常需要{' '}
+          列表支持搜索、按身份和状态筛选、批量移出；点击一行进入成员详情。可在此邀请或创建成员、分配业务角色、在策略允许时调整 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">tenantRole</code> 等。读操作通常需要{' '}
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">user:read</code>；创建 / 更新 / 删除对应{' '}
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">user:create</code>、
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">user:update</code>、
@@ -42,10 +42,9 @@ export default function DocsConsolePage() {
       </section>
 
       <section className="space-y-4">
-        <h2 className="docs-article-h2">角色（/roles）与权限（/permissions）</h2>
+        <h2 className="docs-article-h2">角色（/roles）</h2>
         <p>
           <strong className="text-foreground">角色</strong>是租户内权限的集合：为角色勾选若干 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">Permission</code> 后，再将角色分配给用户即完成授权。
-          <strong className="text-foreground">权限</strong>菜单用于维护权限码资源本身（增删改查 permission 定义），适合平台扩展新业务模块时使用。
         </p>
         <p>
           典型 RBAC 权限码与 API 映射见治理矩阵文档；常量定义在{' '}
@@ -54,9 +53,9 @@ export default function DocsConsolePage() {
       </section>
 
       <section className="space-y-4">
-        <h2 className="docs-article-h2">应用管理（/applications）</h2>
+        <h2 className="docs-article-h2">应用（/applications）</h2>
         <p>
-          业务<strong className="text-foreground">应用（Application）</strong>是租户内的产品单元：可维护名称、Logo 等展示信息，供 OAuth 同意页等场景使用。每个应用可进一步配置<strong className="text-foreground">OIDC /
+          业务<strong className="text-foreground">应用（Application）</strong>是租户内的产品单元：可维护名称、Logo 等展示信息，供 OAuth 同意页等场景使用。点击应用进入详情，在“接入参数”标签配置<strong className="text-foreground">OIDC /
           OAuth2 客户端</strong>（回调、密钥、scope、PKCE 策略等），对应 API 权限为 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">oauth_client:read</code> /{' '}
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">oauth_client:write</code>。协议与端点细节见{' '}
           <Link className="font-medium text-primary underline-offset-4 hover:underline" href="/docs/oauth2">
@@ -67,10 +66,14 @@ export default function DocsConsolePage() {
       </section>
 
       <section className="space-y-4">
-        <h2 className="docs-article-h2">功能模块（/features）</h2>
+        <h2 className="docs-article-h2">应用的“模块与权限”标签</h2>
         <p>
-          表示挂在某一应用下的<strong className="text-foreground">功能模块（Feature）</strong>实体，用于在产品内做模块化开关或文档化说明（与「环境特性开关 FEATURE_*」不是同一概念）。对应权限码前缀为{' '}
-          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">feature:</code>。
+          <strong className="text-foreground">功能模块（Feature）</strong>用来给应用的权限分组（与「环境特性开关 FEATURE_*」不是同一概念），
+          <strong className="text-foreground">权限（Permission）</strong>是业务系统按编码判断的具体操作。两者都在所属应用的详情页里维护，
+          对应权限码前缀为{' '}
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">feature:</code> 和{' '}
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">perm:</code>。
+          原来的 /features 和 /permissions 会跳转到应用列表。
         </p>
       </section>
 
