@@ -50,9 +50,9 @@ export function ConnectedAppsCard() {
                   <p className="break-words text-[0.8125rem] leading-5 text-muted-foreground">
                     {t('connectedApps.canRead', { scopes: app.scopes.map((scope) => (scopeLabels[scope] ? t(scopeLabels[scope]) : scope)).join(locale === 'zh' ? '、' : ', ') })}
                   </p>
-                  <p className="text-[0.8125rem] leading-5 text-muted-foreground">
+                  {app.createdAt ? <p className="text-[0.8125rem] leading-5 text-muted-foreground">
                     {t('connectedApps.since', { date: new Date(app.createdAt).toLocaleDateString(locale === 'zh' ? 'zh-CN' : 'en-US') })}
-                  </p>
+                  </p> : null}
                 </div>
                 <Button type="button" variant="outline" size="sm" className="w-full text-danger sm:w-auto" aria-label={t('connectedApps.revokeApp', { app: app.name })} onClick={() => setRevoking(app)}>
                   {t('connectedApps.revoke')}

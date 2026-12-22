@@ -38,41 +38,48 @@ export async function maySkipConsent(
 }
 
 export type ConnectedApp = {
-  clientId: string; name: string; logoUrl: string | null; clientUri: string | null; scopes: string[]; createdAt: string
+  clientId: string; name: string; logoUrl: string | null; clientUri: string | null; scopes: string[]
+  /** 首次同意的时间；有记录之前就登录过的应用没有 */
+  createdAt: string | null
 }
 
-/** 用户同意过的应用，最近同意的在前 */
+/** 用户同意过、或仍持有该用户刷新令牌的应用，最近同意的在前 */
 export async function listConnectedApps(userId: string): Promise<ConnectedApp[]> {
   const { rows } = await getDb().execute({
     sql: `SELECT c."clientId", a."name", c."logoUrl", c."clientUri",
             GROUP_CONCAT(g."scope", ' ') AS "scopes", MIN(g."createdAt") AS "createdAt"
-          FROM "OAuth2Consent" g
+          FROM (
+            SELECT "clientId", "scope", "createdAt" FROM "OAuth2Consent" WHERE "userId" = ?1
+            UNION ALL
+            SELECT "clientId", "scope", NULL FROM "OAuth2RefreshToken"
+            WHERE "userId" = ?1 AND "revokedAt" IS NULL AND "expiresAt" > ?2
+          ) g
           JOIN "OAuth2Client" c ON c."clientId" = g."clientId"
           JOIN "Application" a ON a."id" = c."applicationId"
-          WHERE g."userId" = ? GROUP BY c."clientId" ORDER BY MIN(g."createdAt") DESC`,
-    args: [userId],
+          GROUP BY c."clientId" ORDER BY MIN(g."createdAt") DESC`,
+    args: [userId, nowIso()],
   })
   return rows.map((row) => ({
     clientId: String(row.clientId), name: String(row.name),
     logoUrl: row.logoUrl ? String(row.logoUrl) : null, clientUri: row.clientUri ? String(row.clientUri) : null,
-    scopes: split(String(row.scopes)), createdAt: String(row.createdAt),
+    scopes: split(String(row.scopes)), createdAt: row.createdAt ? String(row.createdAt) : null,
   }))
 }
 
 /**
- * 撤销授权：忘记同意记录，并让尚未兑换的授权码和刷新令牌失效。没有授权过时返回 false。
+ * 撤销授权：忘记同意记录，并让尚未兑换的授权码和刷新令牌失效。没有可撤销的内容时返回 false。
  * 保留 `OAuth2Grant`：应用里仍有这个用户的数据，停用账号时还要通知它。
  */
 export async function revokeConsent(userId: string, clientId: string): Promise<boolean> {
   return withWriteTx(async (tx) => {
     const args = [userId, clientId]
     const removed = await tx.execute({ sql: `DELETE FROM "OAuth2Consent" WHERE "userId" = ? AND "clientId" = ?`, args })
-    if (!removed.rowsAffected) return false
-    await tx.execute({ sql: `DELETE FROM "OAuth2AuthorizationCode" WHERE "userId" = ? AND "clientId" = ?`, args })
-    await tx.execute({
-      sql: `UPDATE "OAuth2RefreshToken" SET "revokedAt" = COALESCE("revokedAt", ?) WHERE "userId" = ? AND "clientId" = ?`,
-      args: [nowIso(), ...args],
+    const codes = await tx.execute({ sql: `DELETE FROM "OAuth2AuthorizationCode" WHERE "userId" = ? AND "clientId" = ?`, args })
+    const now = nowIso()
+    const tokens = await tx.execute({
+      sql: `UPDATE "OAuth2RefreshToken" SET "revokedAt" = ? WHERE "userId" = ? AND "clientId" = ? AND "revokedAt" IS NULL AND "expiresAt" > ?`,
+      args: [now, ...args, now],
     })
-    return true
+    return removed.rowsAffected + codes.rowsAffected + tokens.rowsAffected > 0
   })
 }

@@ -1336,6 +1336,21 @@ test('authorized apps can be listed and revoked by their owner only', async () =
   assert.equal((await refresh(p, others.refresh_token)).status, 200)
   assert.ok(await one('SELECT 1 FROM "OAuth2Grant" WHERE "userId" = ? AND "clientId" = ?', ['bob', p.clientId]), '停用账号时仍要通知')
   assert.equal(Number((await one(`SELECT COUNT(*) AS n FROM "SecurityAuditEvent" WHERE "kind" = 'app_consent_revoked' AND "userId" = 'bob'`)).n), 1)
+  assert.equal((await revoke({ clientId: p.clientId, csrfToken })).status, 404)
+
+  // 兑换途中撤销：不留下刷新令牌
+  const code = new URL((await approve(p)).headers.get('location')!).searchParams.get('code')!
+  await q('DELETE FROM "OAuth2Consent" WHERE "userId" = ?', ['bob'])
+  const late = await exchange(p, code)
+  assert.deepEqual([late.status, (await late.json()).error], [400, 'invalid_grant'])
+  assert.deepEqual(await list(), [])
+  // 有同意记录之前就登录过的应用，也能看到和撤销
+  const old = await login(p, 'bob')
+  await q('DELETE FROM "OAuth2Consent" WHERE "userId" = ?', ['bob'])
+  assert.deepEqual((await list()).map((a) => [a.clientId, a.scopes.length]), [[p.clientId, 4]])
+  assert.equal((await revoke({ clientId: p.clientId, csrfToken })).status, 200)
+  assert.equal((await refresh(p, old.refresh_token)).status, 400)
+  assert.deepEqual(await list(), [])
 
   as('alice', p.tenantId)
   assert.equal((await application.DELETE(json('DELETE'), ctx(p.appId))).status, 200)

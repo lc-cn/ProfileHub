@@ -70,6 +70,8 @@ before(async () => {
   await db.execute(`INSERT INTO "Application" (id,name,code,"tenantId") VALUES ('other-app','Other','other','tenant_default')`)
   await db.execute({ sql: `INSERT INTO "OAuth2Client" (id,"applicationId","clientId","redirectUrisJson","allowedScopes") VALUES (?,?,?,?,?)`,
     args: ['other-row','other-app','public',JSON.stringify([redirectUri]),scope] })
+  const { rememberConsent } = await import('../src/lib/oauth2/consent.ts')
+  for (const clientId of ['client', 'public']) await rememberConsent('user', clientId, scope)
 })
 beforeEach(async () => {
   process.env.OAUTH_RSA_PRIVATE_KEY_PEM = pem

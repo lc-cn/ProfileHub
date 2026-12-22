@@ -63,20 +63,21 @@ async function issueAccessAndId(
   return { accessToken, idToken, scope, claims, expiresIn: accessTtl }
 }
 
+/** 不需要刷新令牌时返回 undefined；用户已撤销授权时返回 null */
 async function maybeIssueRefreshToken(client: OAuth2ClientRow, userId: string, scope: string) {
   if (!scope.split(/\s+/).includes('offline_access')) return undefined
   if (!clientAllowsGrant(client, 'refresh_token')) return undefined
   const plain = newRefreshTokenPlain()
   const days = clampRefreshTokenTtlDays(client)
   const exp = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString()
-  await insertRefreshTokenRow({
+  const stored = await insertRefreshTokenRow({
     plainToken: plain,
     clientId: client.clientId,
     userId,
     scope,
     expiresAtIso: exp,
   })
-  return plain
+  return stored ? plain : null
 }
 
 async function handleAuthorizationCode(client: OAuth2ClientRow, body: URLSearchParams) {
@@ -109,6 +110,7 @@ async function handleAuthorizationCode(client: OAuth2ClientRow, body: URLSearchP
   if (!bundle) return jsonError(400, 'invalid_grant', '用户不可用')
 
   const refreshToken = await maybeIssueRefreshToken(client, bundle.claims.sub, bundle.scope)
+  if (refreshToken === null) return jsonError(400, 'invalid_grant', '用户已撤销授权')
 
   return NextResponse.json(
     {
