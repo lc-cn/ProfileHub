@@ -5,7 +5,7 @@ import { verifyIdTokenHint } from '@/lib/oauth2/jwt-as'
 import { signLogoutTicket } from '@/lib/oauth2/logout-ticket'
 import { oauthJsonError } from '@/lib/oauth2/request'
 
-/** The Auth.js confirmation page handles CSRF and clears the entire session cookie (including chunks). */
+/** 校验应用和回跳地址后进入 /logout 确认页；会话由 Auth.js 的退出接口清除（含 CSRF 校验）。 */
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams
   for (const key of sp.keys()) {
@@ -13,11 +13,13 @@ export async function GET(req: NextRequest) {
   }
   let clientId = sp.get('client_id')
   const hint = sp.get('id_token_hint')
+  let subject: string | null = null
   if (hint) {
     try {
       const claims = await verifyIdTokenHint(hint)
       if (clientId && clientId !== claims.aud) return oauthJsonError(400, 'invalid_request')
       clientId = claims.aud as string
+      subject = claims.sub ?? null
     } catch {
       return oauthJsonError(400, 'invalid_request', 'id_token_hint 无效')
     }
@@ -36,9 +38,7 @@ export async function GET(req: NextRequest) {
     return oauthJsonError(400, 'invalid_request')
   }
   if (sp.has('state')) target.searchParams.set('state', sp.get('state')!)
-  const complete = new URL('/oauth/logout/complete', req.nextUrl.origin)
-  complete.searchParams.set('ticket', await signLogoutTicket(clientId, target.toString()))
-  const signout = new URL('/api/auth/signout', req.nextUrl.origin)
-  signout.searchParams.set('callbackUrl', complete.toString())
-  return NextResponse.redirect(signout, { status: 303, headers: { 'Cache-Control': 'no-store' } })
+  const confirm = new URL('/logout', req.nextUrl.origin)
+  confirm.searchParams.set('ticket', await signLogoutTicket(clientId, target.toString(), subject))
+  return NextResponse.redirect(confirm, { status: 303, headers: { 'Cache-Control': 'no-store' } })
 }

@@ -89,6 +89,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   },
   pages: {
     signIn: '/login',
+    signOut: '/logout',
+    // 登录页会显示 error 参数对应的提示
+    error: '/login',
+    verifyRequest: '/login',
   },
   providers,
   jwt: {
