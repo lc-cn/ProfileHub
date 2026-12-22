@@ -22,11 +22,13 @@ export function AccountText({ name, email }: { name: string; email: string }) {
   )
 }
 
-/** 选择一个已登录的账号 */
-export function AccountList({ accounts, busy, onSelect }: {
+/** 选择一个已登录的账号。`allowCurrent` 时当前账号也可以选；`hintedId` 是应用正在使用的账号 */
+export function AccountList({ accounts, busy, onSelect, allowCurrent = false, hintedId }: {
   accounts: BrowserAccount[]
   busy: string | null
   onSelect: (account: BrowserAccount) => void
+  allowCurrent?: boolean
+  hintedId?: string
 }) {
   const { t } = useI18n()
   return (
@@ -36,7 +38,7 @@ export function AccountList({ accounts, busy, onSelect }: {
           <button
             type="button"
             aria-current={account.current ? 'true' : undefined}
-            disabled={busy !== null || account.current}
+            disabled={busy !== null || (account.current && !allowCurrent)}
             onClick={() => onSelect(account)}
             className={cn(
               'flex min-h-14 w-full items-center gap-3 px-4 py-2.5 transition-colors duration-120 focus-visible:-outline-offset-2',
@@ -45,6 +47,7 @@ export function AccountList({ accounts, busy, onSelect }: {
           >
             <AccountAvatar name={account.name || account.email} />
             <AccountText name={account.name} email={account.email} />
+            {account.id === hintedId ? <span className="shrink-0 text-xs text-muted-foreground">{t('confirmAccount.hinted')}</span> : null}
             {busy === account.id ? (
               <LoaderCircle className="size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden />
             ) : account.current ? (

@@ -13,6 +13,7 @@ export type WebAuthnChallengeKind =
   | 'register_authenticated'
   | 'authenticate_login'
   | 'authenticate_mfa'
+  | 'confirm_account'
   | 'mfa_totp_setup'
 
 export async function getUserCredentialVersion(userId: string): Promise<number> {

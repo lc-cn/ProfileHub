@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createClient, type Client, type InValue } from '@libsql/client'
 import { NextRequest, NextResponse } from 'next/server'
+import { signingPasskey } from './signing-passkey.ts'
 
 const issuer = 'https://idp.example.test'
 Object.assign(process.env, {
@@ -18,6 +19,13 @@ const list = await import('../src/app/api/auth/accounts/route.ts')
 const switchTo = await import('../src/app/api/auth/accounts/switch/route.ts')
 const signOut = await import('../src/app/api/auth/accounts/signout/route.ts')
 const mfa = await import('../src/app/api/auth/mfa/verify/route.ts')
+const confirm = await import('../src/app/api/auth/accounts/confirm/route.ts')
+const confirmOptions = await import('../src/app/api/auth/accounts/confirm/passkey-options/route.ts')
+const githubStart = await import('../src/app/api/auth/github/start/route.ts')
+const githubCallback = await import('../src/app/api/auth/github/callback/route.ts')
+const { listConfirmableAccounts } = await import('../src/lib/account-confirm.ts')
+const security = await import('../src/lib/security-data-access.ts')
+const { issueMfaBackupCodes } = await import('../src/lib/mfa-enable-shared.ts')
 const lib = await import('../src/lib/browser-accounts.ts')
 const { startSession } = await import('../src/lib/session-response.ts')
 const { hashPassword } = await import('../src/lib/password.ts')
@@ -222,4 +230,115 @@ test('the list is bounded', async () => {
   }
   assert.deepEqual(await b.accounts(), ['*u9', 'u8', 'u7', 'u6', 'u5', 'u4', 'u3', 'u2'])
   assert.ok(b.cookies.get(ACCOUNTS)!.length < 3500)
+})
+
+/** 登录 alice 和 bob，登录时间都在一小时前；当前账号是 bob */
+async function staleBrowser() {
+  const b = new Browser()
+  const old = now() - 3600
+  for (const sub of ['alice', 'bob']) {
+    const res = NextResponse.json({})
+    await lib.signInOnResponse(b.request('/x'), res, { sub, credentialVersion: 0, authTime: old, currentTenantId: null })
+    b.keep(res)
+  }
+  const listed = (callbackUrl: string) => listConfirmableAccounts(b.request('/x').headers, callbackUrl)
+  const times = async () => Object.fromEntries((await listed('/')).map((a) => [a.id, a.authTime === old ? 'old' : now() - a.authTime! < 60 ? 'new' : a.authTime]))
+  return { b, listed, times }
+}
+
+test('confirming a chosen account renews only its sign-in time and makes it current', async () => {
+  const { b, times } = await staleBrowser()
+  const tryPassword = async (password: string, accountId = 'alice') => (await b.json(confirm, { accountId, kind: 'password', password })).status
+  assert.equal(await tryPassword('wrong'), 400)
+  assert.equal(await tryPassword(''), 400)
+  assert.equal(await tryPassword('right-password', 'carol'), 409, '没在这个浏览器登录的账号')
+  assert.deepEqual([await b.accounts(), await times()], [['*bob', 'alice'], { alice: 'old', bob: 'old' }])
+  assert.equal(await tryPassword('right-password'), 200)
+  assert.deepEqual([await b.accounts(), await times()], [['*alice', 'bob'], { alice: 'new', bob: 'old' }])
+
+  const forged = JSON.stringify({ csrfToken: 'forged', accountId: 'bob', kind: 'password', password: 'right-password' })
+  for (const route of [confirm, confirmOptions]) {
+    assert.equal((await route.POST(b.request('/x', { method: 'POST', body: forged, type: 'application/json' }))).status, 400)
+  }
+  await q(`UPDATE "User" SET "credentialVersion" = 1 WHERE id = 'bob'`)
+  assert.equal(await tryPassword('right-password', 'bob'), 409, '改过密码的旧登录不能靠验证恢复')
+
+  for (let i = 0; i < 10; i++) await tryPassword('guess')
+  assert.equal(await tryPassword('right-password'), 429)
+})
+
+test('accounts with two-step verification are confirmed only by a second-step method', async () => {
+  const { b, listed, times } = await staleBrowser()
+  await security.upsertUserMfaRow('alice', { mfaEnabled: true })
+  const [backup] = await issueMfaBackupCodes('alice')
+  const add = async (id: string, userId: string, canMfa: number) => {
+    const key = signingPasskey(id, issuer)
+    await q('INSERT INTO "WebAuthnCredential" (id,"userId","credentialId","publicKey",counter,"canLogin","canMfa") VALUES (?,?,?,?,0,1,?)', [id, userId, id, key.publicKey, canMfa])
+    return key.sign
+  }
+  const alice = await add('YWxpY2U', 'alice', 1)
+  const loginOnly = await add('bG9naW4', 'alice', 0)
+  const bob = await add('Ym9i', 'bob', 1)
+  assert.deepEqual((await listed('/')).map((a) => [a.id, a.methods]), [['bob', ['passkey', 'password']], ['alice', ['passkey', 'backup']]])
+
+  const send = async (body: object) => (await b.json(confirm, { accountId: 'alice', ...body })).status
+  const challenge = async (accountId = 'alice') => {
+    const { options, challengeId } = await (await b.json(confirmOptions, { accountId })).json()
+    return { options, challengeId }
+  }
+  assert.equal(await send({ kind: 'password', password: 'right-password' }), 400, '只有密码不够')
+  const sent = await challenge()
+  assert.deepEqual(sent.options.allowCredentials.map((c: { id: string }) => c.id), ['YWxpY2U'])
+  assert.equal(await send({ kind: 'passkey', passkey: { challengeId: sent.challengeId, credential: alice(sent.options.challenge, false) } }), 400, '没有验证指纹或 PIN')
+  assert.equal(await send({ kind: 'passkey', passkey: { challengeId: sent.challengeId, credential: alice(sent.options.challenge) } }), 400, '挑战只能用一次')
+  for (const [key, of] of [[loginOnly, 'alice'], [bob, 'alice'], [alice, 'bob']] as const) {
+    const c = await challenge(of)
+    assert.equal(await send({ kind: 'passkey', passkey: { challengeId: c.challengeId, credential: key(c.options.challenge) } }), 400)
+  }
+  assert.equal((await times()).alice, 'old')
+
+  await q('INSERT INTO "MfaRecoveryToken" (id,"userId","tokenHash","expiresAt") VALUES (?,?,?,?)', ['r', 'alice', 'h', '2999-01-01T00:00:00Z'])
+  const c = await challenge()
+  assert.equal(await send({ kind: 'passkey', passkey: { challengeId: c.challengeId, credential: alice(c.options.challenge) } }), 200)
+  assert.equal((await times()).alice, 'new')
+  assert.equal((await q('SELECT 1 FROM "MfaRecoveryToken"')).rows.length, 0)
+  assert.equal(await send({ kind: 'backup', code: backup }), 200)
+  assert.equal(await send({ kind: 'backup', code: backup }), 400, '备份码只能用一次')
+})
+
+test('the account the app names comes first, and one confirmed recently enough needs no new check', async () => {
+  const { b, listed } = await staleBrowser()
+  const summary = async (query: string) => (await listed(`/oauth/authorize?${query}`)).map((a) => [a.id, a.hinted, a.fresh])
+  assert.deepEqual(await summary('max_age=600&login_hint=alice'), [['alice', true, false], ['bob', false, false]])
+  assert.deepEqual(await summary('max_age=600&login_hint=nobody'), [['bob', false, false], ['alice', false, false]])
+  assert.deepEqual(await summary('max_age=7200&login_hint=ALICE@example.test'), [['alice', true, true], ['bob', false, true]])
+  await b.json(confirm, { accountId: 'bob', kind: 'password', password: 'right-password' })
+  assert.deepEqual(await summary('max_age=600'), [['bob', false, true], ['alice', false, false]])
+  assert.deepEqual(await summary('prompt=login'), [['bob', false, false], ['alice', false, false]], 'prompt=login 每次都要验证')
+  assert.ok((await listed('/profile?max_age=600')).every((a) => !a.fresh))
+  assert.ok((await listed('https://evil.example/oauth/authorize?max_age=600')).every((a) => !a.fresh))
+})
+
+test('GitHub confirms only the account it is linked to', async () => {
+  Object.assign(process.env, { GITHUB_CLIENT_ID: 'gh-client', GITHUB_CLIENT_SECRET: 'gh-secret' })
+  const { b, times } = await staleBrowser()
+  await q(`INSERT INTO "Account" (id,"userId",type,provider,"providerAccountId") VALUES ('a','alice','oauth','github','7'),('b','bob','oauth','github','8')`)
+  const roundTrip = async (githubId: number, during: () => Promise<unknown> = async () => {}) => {
+    const started = await b.json(githubStart, { intent: 'confirm', accountId: 'alice', callbackUrl: '/oauth/authorize?x=1' })
+    if (started.status !== 200) return started.status
+    const state = new URL((await started.json()).url).searchParams.get('state')!
+    mock.method(globalThis, 'fetch', async (url: string | URL) => Response.json(String(url).endsWith('/user') ? { id: githubId, login: 'octo' } : { access_token: 't' }))
+    await during()
+    const res = b.keep(await githubCallback.GET(b.request(`/api/auth/github/callback?code=c&state=${state}`)))
+    const to = new URL(res.headers.get('location')!)
+    return [to.pathname, to.searchParams.get('error'), to.searchParams.get('reauth')]
+  }
+  assert.deepEqual(await roundTrip(8), ['/login', 'github_other_account', '1'])
+  assert.deepEqual(await roundTrip(99), ['/login', 'github_other_account', '1'])
+  assert.deepEqual(await roundTrip(7, () => security.upsertUserMfaRow('alice', { mfaEnabled: true })), ['/login', 'github_failed', '1'])
+  assert.equal(await roundTrip(7), 400, '开启两步验证后不能只用 GitHub')
+  assert.deepEqual([await b.accounts(), await times()], [['*bob', 'alice'], { alice: 'old', bob: 'old' }])
+  await security.upsertUserMfaRow('alice', { mfaEnabled: false })
+  assert.deepEqual(await roundTrip(7), ['/oauth/authorize', null, null])
+  assert.deepEqual([await b.accounts(), await times()], [['*alice', 'bob'], { alice: 'new', bob: 'old' }])
 })

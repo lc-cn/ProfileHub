@@ -1,12 +1,13 @@
 import { test, before, after, beforeEach, mock } from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { readFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createClient, type Client, type InValue } from '@libsql/client'
 import { NextRequest, type NextResponse } from 'next/server'
 import { decode } from 'next-auth/jwt'
+import { signingPasskey } from './signing-passkey.ts'
 
 const issuer = 'https://idp.example.test'
 const secret = 'test-secret-32-characters-minimum-for-oauth'
@@ -313,20 +314,10 @@ test('a password reset by email keeps two-step verification on and cannot turn i
 
 /** 注册一个真实可用的通行密钥，返回对挑战签名的方法 */
 async function addSigningPasskey(id: string, userId: string) {
-  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
-  const jwk = publicKey.export({ format: 'jwk' })
-  const cose = Buffer.concat([Buffer.from('a5010203262001215820', 'hex'), Buffer.from(jwk.x!, 'base64url'),
-    Buffer.from('225820', 'hex'), Buffer.from(jwk.y!, 'base64url')])
+  const passkey = signingPasskey(id, issuer)
   await q('INSERT INTO "WebAuthnCredential" (id,"userId","credentialId","publicKey",counter,"canLogin","canMfa") VALUES (?,?,?,?,0,1,1)',
-    [id, userId, id, cose.toString('base64url')])
-  return (challenge: string) => {
-    const clientData = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge, origin: issuer }))
-    // 05：在场并已验证用户
-    const authData = Buffer.concat([createHash('sha256').update(new URL(issuer).hostname).digest(), Buffer.from('0500000001', 'hex')])
-    const signature = sign('sha256', Buffer.concat([authData, createHash('sha256').update(clientData).digest()]), privateKey)
-    return { id, rawId: id, type: 'public-key', clientExtensionResults: {}, response: {
-      clientDataJSON: clientData.toString('base64url'), authenticatorData: authData.toString('base64url'), signature: signature.toString('base64url') } }
-  }
+    [id, userId, id, passkey.publicKey])
+  return passkey.sign
 }
 
 test('using up the authenticator attempts does not lock the owner out of backup codes and passkeys', async () => {

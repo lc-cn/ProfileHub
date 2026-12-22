@@ -11,11 +11,11 @@ const MAX_AGE = 600
 
 /** 一次 GitHub 往返的状态，加密后放在本浏览器的 Cookie 里 */
 export type GithubFlow = {
-  intent: 'login' | 'link'
+  intent: 'login' | 'link' | 'confirm'
   state: string
   verifier: string
   callbackUrl: string
-  /** 绑定时发起人的用户 ID */
+  /** 绑定时发起人的用户 ID，或重新验证时所选账号的用户 ID */
   userId?: string
   /** 下游要求重新登录，失败时要回到同样的登录页 */
   reauth?: boolean

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerAuthSession } from '@/lib/session'
 import { listBrowserAccounts } from '@/lib/browser-accounts'
 import { userMayAccessClient } from '@/lib/oauth2/client-access'
-import { authorizeCallbackPath, reauthLoginUrl, reauthRequired, selectAccountRequested } from '@/lib/oauth2/reauth'
+import { authorizeCallbackPath, matchesLoginHint, reauthLoginUrl, reauthRequired, selectAccountRequested } from '@/lib/oauth2/reauth'
 import { oauthErrRedirect, validateAuthorizeSearchParams } from '@/lib/oauth2/validate-authorize'
 
 /**
@@ -29,6 +29,11 @@ export async function GET(req: NextRequest) {
   const { client, redirectUri, state, reauth } = validated.data
   if (reauthRequired(reauth, session.authTime)) {
     return NextResponse.redirect(reauthLoginUrl(req.nextUrl.origin, req.nextUrl.search))
+  }
+  // 应用指明的是这个浏览器里的另一个账号：先让用户选一次。`login_after` 说明已经选过，不再打断
+  if ((reauth.promptLogin || reauth.maxAge != null) && reauth.loginAfter == null && req.nextUrl.searchParams.has('login_hint')) {
+    const hinted = (await listBrowserAccounts(req.headers)).find((a) => matchesLoginHint(req.nextUrl.searchParams, a))
+    if (hinted && !hinted.current) return NextResponse.redirect(reauthLoginUrl(req.nextUrl.origin, req.nextUrl.search))
   }
   // 当前账号不能登录该应用，但用户还能换账号时，到同意页选择，不直接退回下游
   if (

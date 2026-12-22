@@ -1,6 +1,8 @@
 import { timingSafeEqual } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { auth } from '@/auth'
+import { confirmMethods } from '@/lib/account-confirm'
+import { switchAccountOnResponse } from '@/lib/browser-accounts'
 import { clientIpFromHeaders } from '@/lib/client-ip'
 import { findUserIdByGithub, getUserByIdGlobal, linkGithub, registerAccount } from '@/lib/data-access'
 import { newAccountLimits, reserveRequest } from '@/lib/failure-limit'
@@ -71,6 +73,13 @@ async function handle(req: NextRequest, flow: GithubFlow | null): Promise<NextRe
   }
 
   let userId = await findUserIdByGithub(profile.id)
+  if (flow.intent === 'confirm') {
+    if (!userId || userId !== flow.userId) return fail(flow, 'github_other_account')
+    // 往返期间可能开启了两步验证，那时 GitHub 不再足够
+    if (!(await confirmMethods(userId)).includes('github')) return fail(flow, 'github_failed')
+    const res = to(flow.callbackUrl)
+    return (await switchAccountOnResponse(req, res, userId, { confirmed: true })) ? res : fail(flow, 'github_expired')
+  }
   if (!userId) {
     if (!registrationOpen()) return fail(flow, 'github_no_account')
     const email = await fetchGithubVerifiedEmail(token)

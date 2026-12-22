@@ -1005,6 +1005,7 @@ export const zh = {
     github_no_email: '你的 GitHub 没有已验证的主邮箱，请先在 GitHub 验证邮箱',
     github_email_taken: '你的 GitHub 邮箱已有账号。请先用原来的方式登录，再到“我的账号”的“安全”中绑定 GitHub',
     github_in_use: '这个 GitHub 账号已绑定到其他账号',
+    github_other_account: '这个 GitHub 账号没有绑定到所选账号',
     github_already_linked: '已绑定另一个 GitHub 账号，请先解绑',
   },
   login: {
@@ -1032,6 +1033,20 @@ export const zh = {
     docsCtaDesc:
       '把业务系统接入统一登录，无需登录即可查看。',
     docsCtaLink: '查看接入文档',
+  },
+  confirmAccount: {
+    title: '确认是你本人',
+    description: '验证后即可继续，不用重新登录。',
+    choose: '选择要验证的账号',
+    chooseDescription: '为了保护账号，请选择一个账号，再确认是你本人。',
+    hinted: '应用正在使用',
+    submit: '验证',
+    passkey: '使用通行密钥验证',
+    password: '使用密码',
+    github: '使用 GitHub 验证',
+    totp: '使用验证器动态码',
+    backup: '使用备份码',
+    fullSignIn: '改用完整登录',
   },
   accounts: {
     choose: '选择账号',

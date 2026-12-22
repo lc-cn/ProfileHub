@@ -1,15 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { verifyAuthenticationResponse } from '@simplewebauthn/server'
 import type { AuthenticationResponseJSON } from '@simplewebauthn/types'
 import { verifyAuthCsrf } from '@/lib/auth-csrf'
+import { verifyPasskeyAssertion } from '@/lib/passkey-assertion'
 import {
   consumeWebAuthnChallenge,
   getWebAuthnCredentialByCredentialId,
   pruneExpiredWebAuthnChallenges,
-  updateWebAuthnCredentialCounter,
 } from '@/lib/security-data-access'
 import { startSession } from '@/lib/session-response'
-import { getWebAuthnExpectedOrigin, getWebAuthnRpId } from '@/lib/webauthn-rp'
 
 export async function POST(req: NextRequest) {
   try {
@@ -47,27 +45,7 @@ export async function POST(req: NextRequest) {
       return invalid()
     }
 
-    const verified = await verifyAuthenticationResponse({
-      response: credential,
-      expectedChallenge: consumed.challenge,
-      expectedOrigin: getWebAuthnExpectedOrigin(),
-      expectedRPID: getWebAuthnRpId(),
-      credential: {
-        id: row.credentialId,
-        publicKey: Buffer.from(row.publicKey, 'base64url'),
-        counter: row.counter,
-        transports: row.transports ? (JSON.parse(row.transports) as ('ble' | 'internal' | 'usb' | 'hybrid' | 'nfc' | 'cable' | 'smart-card')[]) : [],
-      },
-      requireUserVerification: false,
-    }).catch((e) => {
-      // 内容残缺或签名不符时库会抛错
-      console.warn('[passkey-login]', e)
-      return null
-    })
-
-    if (!verified?.verified) return invalid()
-
-    await updateWebAuthnCredentialCounter(row.credentialId, verified.authenticationInfo.newCounter)
+    if (!(await verifyPasskeyAssertion(row, credential, consumed.challenge, false))) return invalid()
 
     return startSession(req, (mfaPending) => NextResponse.json({ ok: true, mfaPending }), userId)
   } catch (e) {

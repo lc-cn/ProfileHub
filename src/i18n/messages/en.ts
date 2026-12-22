@@ -1010,6 +1010,7 @@ export const en: Messages = {
     github_no_email: 'Your GitHub account has no verified primary email. Verify it on GitHub first.',
     github_email_taken: 'An account already uses your GitHub email. Sign in the way you did before, then link GitHub under My account, Security.',
     github_in_use: 'This GitHub account is linked to a different account.',
+    github_other_account: 'This GitHub account is not linked to the account you chose.',
     github_already_linked: 'A different GitHub account is already linked. Unlink it first.',
   },
   login: {
@@ -1037,6 +1038,20 @@ export const en: Messages = {
     docsCtaDesc:
       'Connect your applications to single sign-on. No sign-in needed to read.',
     docsCtaLink: 'View integration guide',
+  },
+  confirmAccount: {
+    title: 'Confirm it is you',
+    description: 'Verify to continue. You do not need to sign in again.',
+    choose: 'Choose an account to verify',
+    chooseDescription: 'To protect your account, choose an account and confirm it is you.',
+    hinted: 'Used by the app',
+    submit: 'Verify',
+    passkey: 'Verify with a passkey',
+    password: 'Use your password',
+    github: 'Verify with GitHub',
+    totp: 'Use an authenticator code',
+    backup: 'Use a backup code',
+    fullSignIn: 'Sign in in full instead',
   },
   accounts: {
     choose: 'Choose an account',

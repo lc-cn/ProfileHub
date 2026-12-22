@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { generateAuthenticationOptions } from '@simplewebauthn/server'
 import { verifyAuthCsrf } from '@/lib/auth-csrf'
 import { requireMfaPendingSession } from '@/lib/mfa-session-gate'
-import { insertWebAuthnChallenge, listWebAuthnCredentials, pruneExpiredWebAuthnChallenges } from '@/lib/security-data-access'
-import { getWebAuthnRpId } from '@/lib/webauthn-rp'
+import { createPasskeyChallenge } from '@/lib/passkey-assertion'
+import { listWebAuthnCredentials, pruneExpiredWebAuthnChallenges } from '@/lib/security-data-access'
 
 export async function POST(req: NextRequest) {
   try {
@@ -23,37 +22,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '未注册可用于 MFA 的 Passkey' }, { status: 400 })
     }
 
-    const options = await generateAuthenticationOptions({
-      rpID: getWebAuthnRpId(),
-      allowCredentials: mfaCreds.map((c) => {
-        let transports: ('ble' | 'cable' | 'hybrid' | 'internal' | 'nfc' | 'smart-card' | 'usb')[] | undefined
-        if (c.transports) {
-          try {
-            transports = JSON.parse(c.transports) as ('ble' | 'cable' | 'hybrid' | 'internal' | 'nfc' | 'smart-card' | 'usb')[]
-          } catch {
-            transports = undefined
-          }
-        }
-        return {
-          id: c.credentialId,
-          type: 'public-key' as const,
-          transports,
-        }
-      }),
-      userVerification: 'required',
-    })
-
-    const expiresAt = new Date(Date.now() + 300_000).toISOString()
-    const challengeId = await insertWebAuthnChallenge({
-      challenge: options.challenge,
-      userId: gate.userId,
-      kind: 'authenticate_mfa',
-      email: null,
-      metadata: null,
-      expiresAtIso: expiresAt,
-    })
-
-    return NextResponse.json({ options, challengeId })
+    return NextResponse.json(await createPasskeyChallenge({
+      kind: 'authenticate_mfa', credentials: mfaCreds, userVerification: 'required', userId: gate.userId,
+    }))
   } catch (e) {
     console.error(e)
     return NextResponse.json({ error: 'MFA Passkey 选项生成失败' }, { status: 500 })
