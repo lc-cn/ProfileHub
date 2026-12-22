@@ -16,7 +16,7 @@
 
 ## 业务 RBAC（第二波）
 
-租户内 API 在具备成员资格的基础上，按 **`Permission.code`** 校验（`UserRole` → `Role` → `RolePermission`）；缺少权限时 HTTP **403**、`{ "error": "forbidden_permission" }`。详见 [`docs/governance-matrix.md`](docs/governance-matrix.md)。
+租户内 API 在具备成员资格的基础上，按 **`Permission.code`** 校验（`UserRole` → `Role` → `RolePermission`）；缺少权限时 HTTP **403**、`{ "error": "forbidden_permission" }`。每个 `Role` 只属于一个应用，编码创建后固定；控制台角色只有 owner 能分配，变更写入 `RoleChangeLog`。详见 [`docs/governance-matrix.md`](docs/governance-matrix.md)。
 
 ## 平台管理员（isPlatformAdmin）
 

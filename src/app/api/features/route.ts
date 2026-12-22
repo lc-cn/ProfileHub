@@ -4,6 +4,7 @@ import { createFeature, isUniqueConstraintError, listFeatures } from '@/lib/data
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
 import { featureBody, parseJsonBody } from '@/lib/request-schemas'
+import { rolePolicyResponse } from '@/lib/role-policy-response'
 import { requireTenantId } from '@/lib/tenant-server'
 
 export async function GET(request: NextRequest) {
@@ -44,6 +45,8 @@ export async function POST(request: NextRequest) {
     if (!feature) return NextResponse.json({ error: '应用不存在或不属于当前租户' }, { status: 400 })
     return NextResponse.json(feature, { status: 201 })
   } catch (error: unknown) {
+    const denied = rolePolicyResponse(error)
+    if (denied) return denied
     if (isUniqueConstraintError(error)) {
       return NextResponse.json({ error: '该应用下功能编码已存在' }, { status: 400 })
     }

@@ -94,6 +94,7 @@ export function OrganizationCollaboration({ tenantId, invites, canReadInvites, c
     </section>}
     {transfers && <section className="soft-card space-y-4 p-4 sm:p-6">
       <h2 className="text-base font-semibold leading-6">{zh ? '组织所有权移交' : 'Transfer organization ownership'}</h2>
+      {owner && <p className="text-sm leading-[1.375rem] text-muted-foreground">{zh ? '发起移交前，请让接收人先修改自己的密码，确认没有别人知道。新的负责人会自动获得控制台管理员角色。' : 'Before you start, ask the recipient to change their password so that nobody else knows it. The new owner receives the console administrator role automatically.'}</p>}
       <p className="text-sm text-muted-foreground">{zh ? '负责人发起后，接收人须在本组织确认。确认后接收人成为负责人，原负责人变为管理员。请求 7 天后过期。' : 'The owner starts a request, then the recipient confirms in this organization. The recipient becomes owner and the previous owner becomes an administrator. Requests expire in 7 days.'}</p>
       {owner && <>
         <form onSubmit={search} className="flex max-w-xl flex-col gap-2 sm:flex-row"><Input aria-label={zh ? '查找接收人' : 'Find recipient'} placeholder={zh ? '按成员姓名或邮箱查找' : 'Find a member by name or email'} value={query} onChange={e => setQuery(e.target.value)} /><Button variant="outline">{zh ? '查找成员' : 'Find members'}</Button></form>

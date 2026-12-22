@@ -4,7 +4,20 @@ import { resolveTenantLifecycleDisplay, type TenantLifecycleDisplay } from '@/li
 import { hashInvitationToken, newInvitationPlainToken } from '@/lib/invitation-token'
 import { hashPassword, isPasswordHash } from '@/lib/password'
 import { withWriteTx } from '@/lib/db-tx'
-import { bootstrapConsoleForTenant, CONSOLE_APPLICATION_CODE } from '@/lib/console-bootstrap'
+import { bootstrapConsoleForTenant, CONSOLE_ADMIN_ROLE_CODE, CONSOLE_APPLICATION_CODE } from '@/lib/console-bootstrap'
+import {
+  assertMayGrantPermissions,
+  assertOwner,
+  grantBuiltinAdmin,
+  isConsoleApplication,
+  permissionRemovalEntry,
+  roleChangeEntry,
+  roleRemovalEntries,
+  RolePolicyError,
+  setUserRoles,
+  type RoleActor,
+  type RoleChangeDetail,
+} from '@/lib/role-policy'
 import type { Transaction } from '@libsql/client'
 
 export { isUniqueConstraintError }
@@ -58,12 +71,20 @@ function mapRole(row: Record<string, unknown>) {
   return {
     id: String(row.id),
     name: String(row.name),
+    code: String(row.code ?? ''),
     tenantId: String(row.tenantId ?? ''),
+    applicationId: row.applicationId == null ? null : String(row.applicationId),
+    /** 为空表示升级前没有任何权限、尚未选择应用的旧角色 */
+    application: row.applicationId == null ? null
+      : { id: String(row.applicationId), name: String(row.applicationName), code: String(row.applicationCode) },
     description: row.description == null ? null : String(row.description),
     createdAt: String(row.createdAt),
     updatedAt: String(row.updatedAt),
   }
 }
+
+const ROLE_SELECT = `SELECT r.*, a."name" AS "applicationName", a."code" AS "applicationCode"
+          FROM "Role" r LEFT JOIN "Application" a ON a."id" = r."applicationId"`
 
 function mapUserRow(row: Record<string, unknown>) {
   return {
@@ -389,7 +410,7 @@ export async function updateApplication(
   return getApplicationById(id, tenantId)
 }
 
-export async function deleteApplication(id: string, tenantId: string) {
+export async function deleteApplication(id: string, tenantId: string, actor: RoleActor) {
   const db = getDb()
   await db.batch([
     // 刷新令牌按 clientId 关联且无外键：不清理的话，日后同名 client_id 重建会让旧令牌复活
@@ -399,6 +420,7 @@ export async function deleteApplication(id: string, tenantId: string) {
               WHERE a."id" = ? AND a."tenantId" = ?)`,
       args: [id, tenantId],
     })),
+    ...roleRemovalEntries(tenantId, actor.userId, 'r."applicationId" = ?', [id]),
     { sql: `DELETE FROM "Application" WHERE "id" = ? AND "tenantId" = ?`, args: [id, tenantId] },
   ], 'write')
 }
@@ -466,6 +488,17 @@ export async function getFeatureById(id: string, tenantId: string) {
   return { ...mapFeature(row), application, permissions }
 }
 
+/** 应用在本组织内的编码；不存在时为 null。控制台应用的目录由系统维护，写操作在这里拒绝。 */
+async function editableApplication(tx: Transaction, applicationId: string, tenantId: string) {
+  const r = await tx.execute({
+    sql: `SELECT "code" FROM "Application" WHERE "id" = ? AND "tenantId" = ?`,
+    args: [applicationId, tenantId],
+  })
+  if (!r.rows[0]) return false
+  if (isConsoleApplication(r.rows[0].code)) throw new RolePolicyError('forbidden_console_catalog')
+  return true
+}
+
 export async function createFeature(input: {
   name: string
   code: string
@@ -473,48 +506,56 @@ export async function createFeature(input: {
   applicationId: string
   tenantId: string
 }) {
-  const db = getDb()
-  const check = await db.execute({
-    sql: `SELECT 1 FROM "Application" WHERE "id" = ? AND "tenantId" = ?`,
-    args: [input.applicationId, input.tenantId],
-  })
-  if (!check.rows[0]) return null
   const id = newId()
   const t = nowIso()
-  await db.execute({
-    sql: `INSERT INTO "Feature" ("id","name","code","description","applicationId","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?)`,
-    args: [id, input.name, input.code, input.description ?? null, input.applicationId, t, t],
+  const created = await withWriteTx(async (tx) => {
+    if (!(await editableApplication(tx, input.applicationId, input.tenantId))) return false
+    await tx.execute({
+      sql: `INSERT INTO "Feature" ("id","name","code","description","applicationId","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?)`,
+      args: [id, input.name, input.code, input.description ?? null, input.applicationId, t, t],
+    })
+    return true
   })
-  return getFeatureById(id, input.tenantId)
+  return created ? getFeatureById(id, input.tenantId) : null
 }
 
+/** 角色只能包含本应用的权限，因此功能不能移到其他应用。 */
 export async function updateFeature(
   id: string,
   tenantId: string,
   data: { name: string; code: string; description?: string | null; applicationId: string }
 ) {
-  const db = getDb()
-  const check = await db.execute({
-    sql: `SELECT 1 FROM "Application" WHERE "id" = ? AND "tenantId" = ?`,
-    args: [data.applicationId, tenantId],
+  const updated = await withWriteTx(async (tx) => {
+    const current = await tx.execute({
+      sql: `SELECT f."applicationId" FROM "Feature" f JOIN "Application" a ON a."id" = f."applicationId" WHERE f."id" = ? AND a."tenantId" = ?`,
+      args: [id, tenantId],
+    })
+    if (!current.rows[0]) return false
+    const applicationId = String(current.rows[0].applicationId)
+    await editableApplication(tx, applicationId, tenantId)
+    if (data.applicationId !== applicationId) throw new RolePolicyError('application_fixed')
+    await tx.execute({
+      sql: `UPDATE "Feature" SET "name"=?, "code"=?, "description"=?, "updatedAt"=? WHERE "id"=?`,
+      args: [data.name, data.code, data.description ?? null, nowIso(), id],
+    })
+    return true
   })
-  if (!check.rows[0]) return null
-  const t = nowIso()
-  await db.execute({
-    sql: `UPDATE "Feature" SET "name"=?, "code"=?, "description"=?, "applicationId"=?, "updatedAt"=? WHERE "id"=?`,
-    args: [data.name, data.code, data.description ?? null, data.applicationId, t, id],
-  })
-  return getFeatureById(id, tenantId)
+  return updated ? getFeatureById(id, tenantId) : null
 }
 
-export async function deleteFeature(id: string, tenantId: string) {
-  const db = getDb()
-  const r = await db.execute({
-    sql: `SELECT f."id" FROM "Feature" f JOIN "Application" a ON a."id" = f."applicationId" WHERE f."id" = ? AND a."tenantId" = ?`,
-    args: [id, tenantId],
+export async function deleteFeature(id: string, tenantId: string, actor: RoleActor) {
+  await withWriteTx(async (tx) => {
+    const r = await tx.execute({
+      sql: `SELECT f."applicationId" FROM "Feature" f JOIN "Application" a ON a."id" = f."applicationId" WHERE f."id" = ? AND a."tenantId" = ?`,
+      args: [id, tenantId],
+    })
+    if (!r.rows[0]) return
+    await editableApplication(tx, String(r.rows[0].applicationId), tenantId)
+    await tx.batch([
+      permissionRemovalEntry(tenantId, actor.userId, 'p."featureId" = ?', [id]),
+      { sql: `DELETE FROM "Feature" WHERE "id" = ?`, args: [id] },
+    ])
   })
-  if (!r.rows[0]) return
-  await db.execute({ sql: `DELETE FROM "Feature" WHERE "id" = ?`, args: [id] })
 }
 
 export async function listPermissions(tenantId: string, search: string, featureId: string) {
@@ -602,6 +643,24 @@ export async function getPermissionById(id: string, tenantId: string) {
   return mapPermission(row, feature)
 }
 
+/** 功能所属的应用；功能不属于本组织时为 null，属于控制台应用时拒绝。 */
+async function editableFeatureApplication(tx: Transaction, featureId: string, tenantId: string) {
+  const r = await tx.execute({ sql: `SELECT "applicationId" FROM "Feature" WHERE "id" = ?`, args: [featureId] })
+  if (!r.rows[0]) return null
+  const applicationId = String(r.rows[0].applicationId)
+  return (await editableApplication(tx, applicationId, tenantId)) ? applicationId : null
+}
+
+/** 下游按应用读取权限码，因此编码在整个应用内唯一，而不只是在功能内唯一。 */
+async function assertPermissionCodeFree(tx: Transaction, applicationId: string, code: string, exceptId = '') {
+  const r = await tx.execute({
+    sql: `SELECT 1 FROM "Permission" p JOIN "Feature" f ON f."id" = p."featureId"
+          WHERE f."applicationId" = ? AND p."code" = ? AND p."id" <> ? LIMIT 1`,
+    args: [applicationId, code, exceptId],
+  })
+  if (r.rows[0]) throw new RolePolicyError('permission_code_exists')
+}
+
 export async function createPermission(input: {
   tenantId: string
   name: string
@@ -609,51 +668,64 @@ export async function createPermission(input: {
   description?: string | null
   featureId: string
 }) {
-  const db = getDb()
-  const ok = await db.execute({
-    sql: `SELECT 1 FROM "Feature" f JOIN "Application" a ON a."id" = f."applicationId" WHERE f."id" = ? AND a."tenantId" = ?`,
-    args: [input.featureId, input.tenantId],
-  })
-  if (!ok.rows[0]) return null
   const id = newId()
   const t = nowIso()
-  await db.execute({
-    sql: `INSERT INTO "Permission" ("id","name","code","description","featureId","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?)`,
-    args: [id, input.name, input.code, input.description ?? null, input.featureId, t, t],
+  const created = await withWriteTx(async (tx) => {
+    const applicationId = await editableFeatureApplication(tx, input.featureId, input.tenantId)
+    if (!applicationId) return false
+    await assertPermissionCodeFree(tx, applicationId, input.code)
+    await tx.execute({
+      sql: `INSERT INTO "Permission" ("id","name","code","description","featureId","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?)`,
+      args: [id, input.name, input.code, input.description ?? null, input.featureId, t, t],
+    })
+    return true
   })
-  return getPermissionById(id, input.tenantId)
+  return created ? getPermissionById(id, input.tenantId) : null
 }
 
+/** 权限可以换到同一应用的其他功能下；已被角色使用后编码不能再改，否则会悄悄改变持有人的权限。 */
 export async function updatePermission(
   id: string,
   tenantId: string,
   data: { name: string; code: string; description?: string | null; featureId: string }
 ) {
-  const db = getDb()
-  const ok = await db.execute({
-    sql: `SELECT 1 FROM "Feature" f JOIN "Application" a ON a."id" = f."applicationId" WHERE f."id" = ? AND a."tenantId" = ?`,
-    args: [data.featureId, tenantId],
+  const updated = await withWriteTx(async (tx) => {
+    const found = await tx.execute({
+      sql: `SELECT "featureId", "code", EXISTS (SELECT 1 FROM "RolePermission" WHERE "permissionId" = "Permission"."id") AS "used"
+            FROM "Permission" WHERE "id" = ?`,
+      args: [id],
+    })
+    const current = found.rows[0]
+    if (!current) return false
+    const applicationId = await editableFeatureApplication(tx, String(current.featureId), tenantId)
+    if (!applicationId) return false
+    if (data.featureId !== current.featureId) {
+      const target = await editableFeatureApplication(tx, data.featureId, tenantId)
+      if (!target) return false
+      if (target !== applicationId) throw new RolePolicyError('application_fixed')
+    }
+    if (data.code !== current.code) {
+      if (Number(current.used)) throw new RolePolicyError('permission_code_in_use')
+      await assertPermissionCodeFree(tx, applicationId, data.code, id)
+    }
+    await tx.execute({
+      sql: `UPDATE "Permission" SET "name"=?, "code"=?, "description"=?, "featureId"=?, "updatedAt"=? WHERE "id"=?`,
+      args: [data.name, data.code, data.description ?? null, data.featureId, nowIso(), id],
+    })
+    return true
   })
-  if (!ok.rows[0]) return null
-  const t = nowIso()
-  await db.execute({
-    sql: `UPDATE "Permission" SET "name"=?, "code"=?, "description"=?, "featureId"=?, "updatedAt"=? WHERE "id"=?`,
-    args: [data.name, data.code, data.description ?? null, data.featureId, t, id],
-  })
-  return getPermissionById(id, tenantId)
+  return updated ? getPermissionById(id, tenantId) : null
 }
 
-export async function deletePermission(id: string, tenantId: string) {
-  const db = getDb()
-  const r = await db.execute({
-    sql: `SELECT p."id" FROM "Permission" p
-          JOIN "Feature" f ON f."id" = p."featureId"
-          JOIN "Application" a ON a."id" = f."applicationId"
-          WHERE p."id" = ? AND a."tenantId" = ?`,
-    args: [id, tenantId],
+export async function deletePermission(id: string, tenantId: string, actor: RoleActor) {
+  await withWriteTx(async (tx) => {
+    const r = await tx.execute({ sql: `SELECT "featureId" FROM "Permission" WHERE "id" = ?`, args: [id] })
+    if (!r.rows[0] || !(await editableFeatureApplication(tx, String(r.rows[0].featureId), tenantId))) return
+    await tx.batch([
+      permissionRemovalEntry(tenantId, actor.userId, 'p."id" = ?', [id]),
+      { sql: `DELETE FROM "Permission" WHERE "id" = ?`, args: [id] },
+    ])
   })
-  if (!r.rows[0]) return
-  await db.execute({ sql: `DELETE FROM "Permission" WHERE "id" = ?`, args: [id] })
 }
 
 async function attachRoleRelations(roles: ReturnType<typeof mapRole>[]) {
@@ -720,14 +792,14 @@ async function attachRoleRelations(roles: ReturnType<typeof mapRole>[]) {
 
 export async function listRoles(tenantId: string, search: string) {
   const db = getDb()
-  let sql = `SELECT * FROM "Role" WHERE "tenantId" = ?`
+  let sql = `${ROLE_SELECT} WHERE r."tenantId" = ?`
   const args: SqlArgs = [tenantId]
   if (search) {
-    sql += ` AND ("name" LIKE ? OR IFNULL("description",'') LIKE ?)`
+    sql += ` AND (r."name" LIKE ? OR IFNULL(r."code",'') LIKE ? OR IFNULL(r."description",'') LIKE ?)`
     const p = `%${search.replace(/%/g, '')}%`
-    args.push(p, p)
+    args.push(p, p, p)
   }
-  sql += ` ORDER BY "createdAt" DESC`
+  sql += ` ORDER BY a."name", r."createdAt" DESC`
   const r = await db.execute({ sql, args })
   const roles = (r.rows as unknown as Record<string, unknown>[]).map(mapRole)
   return attachRoleRelations(roles)
@@ -736,7 +808,7 @@ export async function listRoles(tenantId: string, search: string) {
 export async function getRoleById(id: string, tenantId: string) {
   const db = getDb()
   const r = await db.execute({
-    sql: `SELECT * FROM "Role" WHERE "id" = ? AND "tenantId" = ?`,
+    sql: `${ROLE_SELECT} WHERE r."id" = ? AND r."tenantId" = ?`,
     args: [id, tenantId],
   })
   const row = r.rows[0] as unknown as Record<string, unknown> | undefined
@@ -745,66 +817,171 @@ export async function getRoleById(id: string, tenantId: string) {
   return full
 }
 
-async function insertRolePermissions(tx: Transaction, roleId: string, tenantId: string, permissionIds: string[]) {
-  const t = nowIso()
-  for (const pid of new Set(permissionIds)) {
-    // 只接受本租户应用下的权限，其余忽略
-    await tx.execute({
-      sql: `INSERT INTO "RolePermission" ("roleId","permissionId","createdAt")
-            SELECT ?, p."id", ? FROM "Permission" p
-            JOIN "Feature" f ON f."id" = p."featureId"
-            JOIN "Application" a ON a."id" = f."applicationId"
-            WHERE p."id" = ? AND a."tenantId" = ?`,
-      args: [roleId, t, pid, tenantId],
-    })
-  }
+/** 应用下的全部权限：id → 编码 */
+async function applicationPermissions(tx: Transaction, applicationId: string) {
+  const r = await tx.execute({
+    sql: `SELECT p."id", p."code" FROM "Permission" p JOIN "Feature" f ON f."id" = p."featureId" WHERE f."applicationId" = ?`,
+    args: [applicationId],
+  })
+  return new Map(r.rows.map((row) => [String(row.id), String(row.code)]))
 }
 
+const insertRolePermission = (roleId: string, permissionId: string) => ({
+  sql: `INSERT INTO "RolePermission" ("roleId","permissionId","createdAt") VALUES (?,?,?)`,
+  args: [roleId, permissionId, nowIso()],
+})
+
+/** 角色所属应用；控制台应用只有组织负责人能选。 */
+async function roleApplication(tx: Transaction, applicationId: string, tenantId: string, actor: RoleActor) {
+  const r = await tx.execute({
+    sql: `SELECT "id", "name", "code" FROM "Application" WHERE "id" = ? AND "tenantId" = ?`,
+    args: [applicationId, tenantId],
+  })
+  if (!r.rows[0]) throw new RolePolicyError('role_application_required')
+  if (isConsoleApplication(r.rows[0].code)) await assertOwner(tx, tenantId, actor)
+  return { applicationId: String(r.rows[0].id), applicationName: String(r.rows[0].name) }
+}
+
+/** 不属于所选应用的权限会被忽略。 */
 export async function createRole(input: {
   tenantId: string
+  applicationId: string
+  code: string
   name: string
   description?: string | null
   permissionIds?: string[]
-}) {
+}, actor: RoleActor) {
   const id = newId()
   const t = nowIso()
   await withWriteTx(async (tx) => {
-    await tx.execute({
-      sql: `INSERT INTO "Role" ("id","name","description","tenantId","createdAt","updatedAt") VALUES (?,?,?,?,?,?)`,
-      args: [id, input.name, input.description ?? null, input.tenantId, t, t],
-    })
-    await insertRolePermissions(tx, id, input.tenantId, input.permissionIds ?? [])
+    const application = await roleApplication(tx, input.applicationId, input.tenantId, actor)
+    const catalog = await applicationPermissions(tx, input.applicationId)
+    const permissionIds = [...new Set(input.permissionIds ?? [])].filter((pid) => catalog.has(pid))
+    await assertMayGrantPermissions(tx, input.tenantId, actor, input.applicationId, permissionIds)
+    await tx.batch([
+      {
+        sql: `INSERT INTO "Role" ("id","name","code","description","tenantId","applicationId","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?)`,
+        args: [id, input.name, input.code, input.description ?? null, input.tenantId, input.applicationId, t, t],
+      },
+      ...permissionIds.map((pid) => insertRolePermission(id, pid)),
+      roleChangeEntry({
+        tenantId: input.tenantId, action: 'role_created', actorUserId: actor.userId,
+        role: { id, name: input.name, ...application },
+        detail: { added: permissionIds.map((pid) => catalog.get(pid)!) },
+      }),
+    ])
   })
   return getRoleById(id, input.tenantId)
 }
 
-/** `permissionIds` 省略时保持原有授权不变。 */
+/**
+ * `permissionIds` 省略时保持原有授权不变。应用和编码创建后固定，
+ * 唯一的例外是升级前没有权限、尚未归属应用的旧角色，可以补选一次应用。
+ */
 export async function updateRole(
   id: string,
   tenantId: string,
-  data: { name: string; description?: string | null; permissionIds?: string[] }
+  data: { name: string; description?: string | null; permissionIds?: string[]; applicationId?: string; code?: string },
+  actor: RoleActor
 ) {
   const found = await withWriteTx(async (tx) => {
-    const updated = await tx.execute({
-      sql: `UPDATE "Role" SET "name"=?, "description"=?, "updatedAt"=? WHERE "id"=? AND "tenantId"=?`,
-      args: [data.name, data.description ?? null, nowIso(), id, tenantId],
+    const r = await tx.execute({
+      sql: `SELECT r."name", r."code", r."applicationId", a."code" AS "applicationCode"
+            FROM "Role" r LEFT JOIN "Application" a ON a."id" = r."applicationId" WHERE r."id" = ? AND r."tenantId" = ?`,
+      args: [id, tenantId],
     })
-    if (!updated.rowsAffected) return false
-    if (data.permissionIds) {
-      await tx.execute({ sql: `DELETE FROM "RolePermission" WHERE "roleId" = ?`, args: [id] })
-      await insertRolePermissions(tx, id, tenantId, data.permissionIds)
+    const current = r.rows[0]
+    if (!current) return false
+    const applicationId = String(current.applicationId ?? data.applicationId ?? '')
+    if (data.applicationId && data.applicationId !== applicationId) throw new RolePolicyError('role_application_fixed')
+    if (data.code !== undefined && data.code !== current.code) throw new RolePolicyError('role_code_fixed')
+    const application = await roleApplication(tx, applicationId, tenantId, actor)
+
+    const before = await tx.execute({ sql: `SELECT "permissionId" FROM "RolePermission" WHERE "roleId" = ?`, args: [id] })
+    const held = new Set(before.rows.map((row) => String(row.permissionId)))
+    const catalog = await applicationPermissions(tx, applicationId)
+    const wanted = data.permissionIds ? new Set(data.permissionIds.filter((pid) => catalog.has(pid))) : held
+    const added = [...wanted].filter((pid) => !held.has(pid))
+    const removed = [...held].filter((pid) => !wanted.has(pid))
+    await assertMayGrantPermissions(tx, tenantId, actor, applicationId, added)
+    if (removed.length && isConsoleApplication(current.applicationCode) && current.code === CONSOLE_ADMIN_ROLE_CODE) {
+      throw new RolePolicyError('forbidden_builtin_role')
     }
+
+    const codesOf = (ids: string[]) => ids.map((pid) => catalog.get(pid) ?? pid)
+    const detail: RoleChangeDetail = {
+      ...(added.length ? { added: codesOf(added) } : {}),
+      ...(removed.length ? { removed: codesOf(removed) } : {}),
+      ...(current.name !== data.name ? { previousName: String(current.name) } : {}),
+    }
+    await tx.batch([
+      {
+        sql: `UPDATE "Role" SET "name"=?, "description"=?, "applicationId"=?, "updatedAt"=? WHERE "id"=?`,
+        args: [data.name, data.description ?? null, applicationId, nowIso(), id],
+      },
+      ...removed.map((pid) => ({ sql: `DELETE FROM "RolePermission" WHERE "roleId" = ? AND "permissionId" = ?`, args: [id, pid] })),
+      ...added.map((pid) => insertRolePermission(id, pid)),
+      ...(Object.keys(detail).length ? [roleChangeEntry({
+        tenantId, action: 'role_updated', actorUserId: actor.userId, role: { id, name: data.name, ...application }, detail,
+      })] : []),
+    ])
     return true
   })
   return found ? getRoleById(id, tenantId) : null
 }
 
-export async function deleteRole(id: string, tenantId: string) {
-  const db = getDb()
-  await db.execute({
-    sql: `DELETE FROM "Role" WHERE "id" = ? AND "tenantId" = ?`,
-    args: [id, tenantId],
+export async function deleteRole(id: string, tenantId: string, actor: RoleActor) {
+  await withWriteTx(async (tx) => {
+    const r = await tx.execute({
+      sql: `SELECT r."code", a."code" AS "applicationCode" FROM "Role" r LEFT JOIN "Application" a ON a."id" = r."applicationId"
+            WHERE r."id" = ? AND r."tenantId" = ?`,
+      args: [id, tenantId],
+    })
+    const role = r.rows[0]
+    if (!role) return
+    if (isConsoleApplication(role.applicationCode)) {
+      await assertOwner(tx, tenantId, actor)
+      if (role.code === CONSOLE_ADMIN_ROLE_CODE) throw new RolePolicyError('forbidden_builtin_role')
+    }
+    await tx.batch([
+      ...roleRemovalEntries(tenantId, actor.userId, 'r."id" = ?', [id]),
+      { sql: `DELETE FROM "Role" WHERE "id" = ?`, args: [id] },
+    ])
   })
+}
+
+export const ROLE_CHANGES_PAGE_SIZE = 20
+
+/** 授权记录，新的在前。人员已删除时姓名为 null。 */
+export async function listRoleChanges(tenantId: string, filter: { applicationId?: string; page: number }) {
+  const where = `l."tenantId" = ?${filter.applicationId ? ` AND l."applicationId" = ?` : ''}`
+  const args = [tenantId, ...(filter.applicationId ? [filter.applicationId] : [])]
+  const [total, r] = await getDb().batch([
+    { sql: `SELECT COUNT(*) AS n FROM "RoleChangeLog" l WHERE ${where}`, args },
+    {
+      sql: `SELECT l.*, actor."name" AS "actorName", target."name" AS "targetName" FROM "RoleChangeLog" l
+            LEFT JOIN "User" actor ON actor."id" = l."actorUserId"
+            LEFT JOIN "User" target ON target."id" = l."targetUserId"
+            WHERE ${where} ORDER BY l."createdAt" DESC, l.rowid DESC LIMIT ? OFFSET ?`,
+      args: [...args, ROLE_CHANGES_PAGE_SIZE, (filter.page - 1) * ROLE_CHANGES_PAGE_SIZE],
+    },
+  ], 'read')
+  const text = (value: unknown) => (value == null ? null : String(value))
+  return {
+    total: Number(total.rows[0].n),
+    page: filter.page,
+    pageSize: ROLE_CHANGES_PAGE_SIZE,
+    items: r.rows.map((row) => ({
+      id: String(row.id),
+      action: String(row.action),
+      createdAt: String(row.createdAt),
+      actor: row.actorUserId == null ? null : { id: String(row.actorUserId), name: text(row.actorName) },
+      target: row.targetUserId == null ? null : { id: String(row.targetUserId), name: text(row.targetName) },
+      application: row.applicationId == null ? null : { id: String(row.applicationId), name: String(row.applicationName) },
+      role: { id: String(row.roleId), name: String(row.roleName) },
+      detail: row.detailJson == null ? {} : (JSON.parse(String(row.detailJson)) as RoleChangeDetail),
+    })),
+  }
 }
 
 function parseMembershipTenantRole(row: Record<string, unknown>): TenantRole | null {
@@ -836,8 +1013,9 @@ async function attachUserRoles(
   if (!ids.length) return users.map((u) => ({ ...u, roles: [] as unknown[] })).map(withoutPassword)
   const ph = ids.map(() => '?').join(',')
   const rr = await db.execute({
-    sql: `SELECT ur.*, r."id" as r_id, r."name" as r_name, r."description" as r_description, r."tenantId" as r_tenantId, r."createdAt" as r_createdAt, r."updatedAt" as r_updatedAt
+    sql: `SELECT ur.*, r."id" as r_id, r."name" as r_name, r."code" as r_code, r."applicationId" as r_applicationId, a."name" as a_name, a."code" as a_code, r."description" as r_description, r."tenantId" as r_tenantId, r."createdAt" as r_createdAt, r."updatedAt" as r_updatedAt
           FROM "UserRole" ur JOIN "Role" r ON r."id" = ur."roleId" AND r."tenantId" = ?
+          LEFT JOIN "Application" a ON a."id" = r."applicationId"
           WHERE ur."userId" IN (${ph})`,
     args: [tenantId, ...ids],
   })
@@ -852,6 +1030,10 @@ async function attachUserRoles(
       role: mapRole({
         id: row.r_id,
         name: row.r_name,
+        code: row.r_code,
+        applicationId: row.r_applicationId,
+        applicationName: row.a_name,
+        applicationCode: row.a_code,
         description: row.r_description,
         tenantId: row.r_tenantId,
         createdAt: row.r_createdAt,
@@ -862,18 +1044,24 @@ async function attachUserRoles(
   return users.map((u) => ({ ...withoutPassword(u), roles: byUser.get(u.id) ?? [] }))
 }
 
-/** 查询须带出 `membershipTenantRole` 与 `membershipCount`。规则说明见 `updateUser`。 */
-function canEditIdentity(row: Record<string, unknown>, tenantId: string, actorUserId: string): boolean {
+/** 查询须带出 `membershipTenantRole` 与 `IDENTITY_SQL` 的列。规则说明见 `updateUser`。 */
+function canEditIdentity(row: Record<string, unknown>, tenantId: string, actorUserId: string, actorIsOwner: boolean): boolean {
   if (String(row.id) === actorUserId) return true
+  if (Number(row.ownerManaged) && !actorIsOwner) return false
   return row.managedByTenantId === tenantId && Number(row.membershipCount) === 1 &&
     !mapUserRow(row).isPlatformAdmin && row.membershipTenantRole !== 'owner'
 }
 
-const MEMBERSHIP_COUNT_SQL = `(SELECT COUNT(*) FROM "UserTenant" x WHERE x."userId" = u."id") AS "membershipCount"`
+const IDENTITY_SQL = `(SELECT COUNT(*) FROM "UserTenant" x WHERE x."userId" = u."id") AS "membershipCount",
+              (EXISTS (SELECT 1 FROM "UserRole" xr JOIN "Role" r ON r."id" = xr."roleId"
+                JOIN "Application" a ON a."id" = r."applicationId" AND a."code" = '${CONSOLE_APPLICATION_CODE}'
+                WHERE xr."userId" = u."id" AND r."tenantId" = ut."tenantId")
+                OR EXISTS (SELECT 1 FROM "OwnerTransferRequest" t WHERE t."tenantId" = ut."tenantId"
+                  AND t."toUserId" = u."id" AND t."status" = 'pending')) AS "ownerManaged"`
 
 export async function listUsers(tenantId: string, search: string, actorUserId: string) {
   const db = getDb()
-  let sql = `SELECT u.*, ut."tenantRole" AS "membershipTenantRole", ${MEMBERSHIP_COUNT_SQL} FROM "User" u
+  let sql = `SELECT u.*, ut."tenantRole" AS "membershipTenantRole", ${IDENTITY_SQL} FROM "User" u
               INNER JOIN "UserTenant" ut ON ut."userId" = u."id" AND ut."tenantId" = ?`
   const args: SqlArgs = [tenantId]
   if (search) {
@@ -885,7 +1073,8 @@ export async function listUsers(tenantId: string, search: string, actorUserId: s
   const r = await db.execute({ sql, args })
   const rows = r.rows as unknown as Record<string, unknown>[]
   const users = await attachUserRoles(rows.map(mapUserRowWithTenantMembership), tenantId)
-  return users.map((u, i) => ({ ...u, identityEditable: canEditIdentity(rows[i], tenantId, actorUserId) }))
+  const actorIsOwner = (await getUserTenantRole(actorUserId, tenantId)) === 'owner'
+  return users.map((u, i) => ({ ...u, identityEditable: canEditIdentity(rows[i], tenantId, actorUserId, actorIsOwner) }))
 }
 
 export async function getUserById(id: string, tenantId: string) {
@@ -999,7 +1188,7 @@ export async function createUser(input: {
   avatar?: string | null
   status?: boolean
   roleIds?: string[]
-}) {
+}, actor: RoleActor) {
   const id = newId()
   const t = nowIso()
   const st = input.status === false ? 0 : 1
@@ -1015,21 +1204,10 @@ export async function createUser(input: {
       sql: `INSERT INTO "UserTenant" ("userId","tenantId","tenantRole","createdAt") VALUES (?,?,?,?)`,
       args: [id, input.tenantId, 'member', t],
     })
-    await insertUserRoles(tx, id, input.tenantId, input.roleIds ?? [])
+    await setUserRoles(tx, input.tenantId, id, input.roleIds ?? [], actor)
     return true
   })
   return created ? getUserById(id, input.tenantId) : null
-}
-
-async function insertUserRoles(tx: Transaction, userId: string, tenantId: string, roleIds: string[]) {
-  const t = nowIso()
-  for (const rid of new Set(roleIds)) {
-    await tx.execute({
-      sql: `INSERT INTO "UserRole" ("userId","roleId","createdAt")
-            SELECT ?, "id", ? FROM "Role" WHERE "id" = ? AND "tenantId" = ?`,
-      args: [userId, t, rid, tenantId],
-    })
-  }
 }
 
 /**
@@ -1074,7 +1252,8 @@ export type UpdateUserResult =
 /**
  * 组织管理员更新成员。姓名、邮箱、密码、状态属于账号本身，对所有组织和已接入项目生效，
  * 因此仅当账号由本组织创建并管理、只属于本组织、且不是平台管理员或组织 owner（本人改自己除外）时才允许修改；
- * 组织内的角色始终可改。省略的可选字段保持原值。
+ * 对方持有控制台角色或有待确认的组织移交时，还要求操作者是组织负责人。
+ * 组织内的角色可以单独调整，规则见 `role-policy.ts`。省略的可选字段保持原值。
  */
 export async function updateUser(
   id: string,
@@ -1085,7 +1264,7 @@ export async function updateUser(
   const error = await withWriteTx(async (tx) => {
     const found = await tx.execute({
       sql: `SELECT u.*, ut."tenantRole" AS "membershipTenantRole",
-              ${MEMBERSHIP_COUNT_SQL}
+              ${IDENTITY_SQL}
             FROM "User" u JOIN "UserTenant" ut ON ut."userId" = u."id" AND ut."tenantId" = ?
             WHERE u."id" = ?`,
       args: [tenantId, id],
@@ -1106,7 +1285,14 @@ export async function updateUser(
       next.avatar !== current.avatar ||
       next.status !== current.status
     if (identityChanged) {
-      if (!canEditIdentity(row, tenantId, actorUserId)) return 'shared_identity' as const
+      const actor = await tx.execute({
+        sql: `SELECT 1 FROM "UserTenant" WHERE "userId" = ? AND "tenantId" = ? AND "tenantRole" = 'owner'`,
+        args: [actorUserId, tenantId],
+      })
+      if (!canEditIdentity(row, tenantId, actorUserId, !!actor.rows[0])) {
+        if (canEditIdentity(row, tenantId, actorUserId, true)) throw new RolePolicyError('forbidden_console_identity')
+        return 'shared_identity' as const
+      }
       if (next.email !== current.email && await emailTaken(tx, next.email, id)) return 'email_taken' as const
       // 改密或停用后，已登录的会话和下游刷新令牌立即失效
       const revokeSessions = !!data.password || (current.status && !next.status)
@@ -1126,13 +1312,7 @@ export async function updateUser(
         args: [data.tenantRole, id, tenantId],
       })
     }
-    if (data.roleIds) {
-      await tx.execute({
-        sql: `DELETE FROM "UserRole" WHERE "userId" = ? AND "roleId" IN (SELECT "id" FROM "Role" WHERE "tenantId" = ?)`,
-        args: [id, tenantId],
-      })
-      await insertUserRoles(tx, id, tenantId, data.roleIds)
-    }
+    if (data.roleIds) await setUserRoles(tx, tenantId, id, data.roleIds, { userId: actorUserId })
     return null
   })
   if (error) return { ok: false, error }
@@ -1144,8 +1324,24 @@ export async function updateUser(
  * 从当前租户移除成员。账号始终保留，即使不再属于任何组织：
  * `sub` 不变，重新加入后已接入项目的数据仍能对应。彻底删除账号由本人注销完成。
  */
-export async function removeUserFromTenant(tenantId: string, userId: string) {
+export async function removeUserFromTenant(tenantId: string, userId: string, actor?: RoleActor) {
   await withWriteTx(async (tx) => {
+    const held = await tx.execute({
+      sql: `SELECT r."id", r."name", a."id" AS "applicationId", a."name" AS "applicationName" FROM "UserRole" ur
+            JOIN "Role" r ON r."id" = ur."roleId" LEFT JOIN "Application" a ON a."id" = r."applicationId"
+            WHERE ur."userId" = ? AND r."tenantId" = ?`,
+      args: [userId, tenantId],
+    })
+    if (held.rows.length) {
+      await tx.batch(held.rows.map((row) => roleChangeEntry({
+        tenantId, action: 'revoked', actorUserId: actor?.userId ?? null, targetUserId: userId,
+        role: {
+          id: String(row.id), name: String(row.name),
+          applicationId: row.applicationId == null ? null : String(row.applicationId),
+          applicationName: row.applicationName == null ? null : String(row.applicationName),
+        },
+      })))
+    }
     await tx.execute({
       sql: `DELETE FROM "UserRole" WHERE "userId" = ? AND "roleId" IN (SELECT "id" FROM "Role" WHERE "tenantId" = ?)`,
       args: [userId, tenantId],
@@ -1609,6 +1805,7 @@ export async function confirmOwnerTransferRequest(
       sql: `UPDATE "UserTenant" SET "tenantRole" = 'owner' WHERE "tenantId" = ? AND "userId" = ?`,
       args: [tenantId, toUserId],
     })
+    await grantBuiltinAdmin(tx, tenantId, toUserId, fromUserId)
     await tx.execute({
       sql: `UPDATE "OwnerTransferRequest" SET "status" = 'completed', "completedAt" = ? WHERE "id" = ?`,
       args: [nowIso(), requestId],
