@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { verifyAuthenticationResponse } from '@simplewebauthn/server'
 import type { AuthenticationResponseJSON } from '@simplewebauthn/types'
 import { clientIpFromHeaders } from '@/lib/client-ip'
 import { verifyAuthCsrf } from '@/lib/auth-csrf'
@@ -8,6 +7,7 @@ import { buildSessionJwtClaims } from '@/lib/auth-token-build'
 import { signInOnResponse } from '@/lib/browser-accounts'
 import { requireMfaPendingSession } from '@/lib/mfa-session-gate'
 import { spendMfaCode } from '@/lib/mfa-code'
+import { verifyPasskeyAssertion } from '@/lib/passkey-assertion'
 import { clearSessionCookieOnResponse } from '@/lib/session-cookie-set'
 import {
   consumeWebAuthnChallenge,
@@ -16,9 +16,7 @@ import {
   mfaFailIncrementAndCheckRevoke,
   onMfaPassed,
   reserveTotpAttempt,
-  updateWebAuthnCredentialCounter,
 } from '@/lib/security-data-access'
-import { getWebAuthnExpectedOrigin, getWebAuthnRpId } from '@/lib/webauthn-rp'
 
 export async function POST(req: NextRequest) {
   try {
@@ -83,26 +81,7 @@ export async function POST(req: NextRequest) {
         return onFail()
       }
 
-      const verified = await verifyAuthenticationResponse({
-        response: credential,
-        expectedChallenge: consumed.challenge,
-        expectedOrigin: getWebAuthnExpectedOrigin(),
-        expectedRPID: getWebAuthnRpId(),
-        credential: {
-          id: row.credentialId,
-          publicKey: Buffer.from(row.publicKey, 'base64url'),
-          counter: row.counter,
-          transports: row.transports
-            ? (JSON.parse(row.transports) as ('ble' | 'internal' | 'usb' | 'hybrid' | 'nfc' | 'cable' | 'smart-card')[])
-            : [],
-        },
-        requireUserVerification: true,
-      })
-
-      ok = verified.verified
-      if (ok) {
-        await updateWebAuthnCredentialCounter(row.credentialId, verified.authenticationInfo.newCounter)
-      }
+      ok = await verifyPasskeyAssertion(row, credential, consumed.challenge, true)
     } else {
       return NextResponse.json({ error: '未知验证类型' }, { status: 400 })
     }

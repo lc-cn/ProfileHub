@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createClient, type Client } from '@libsql/client'
 import { createLocalJWKSet, decodeJwt, jwtVerify } from 'jose'
-import { NextRequest } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 
 type TestSession = {
   user: { id: string; email?: string }
@@ -533,6 +533,30 @@ test('applications can require a fresh sign-in and verify when it happened', asy
   assert.ok(await one('SELECT 1 FROM "OAuth2Grant" WHERE "userId" = ? AND "clientId" = ?', ['bob', p.clientId]))
   const refreshed = await (await refresh(p, tokens.refresh_token)).json()
   assert.equal(decodeJwt(refreshed.id_token).auth_time, undefined)
+})
+
+test('an app can name the account it expects, and the user is asked once when another one is current', async () => {
+  const { signInOnResponse } = await import('../src/lib/browser-accounts.ts')
+  const p = await createProject('hint')
+  const now = Math.floor(Date.now() / 1000)
+  let cookie = ''
+  for (const sub of ['alice', 'bob']) {
+    const res = NextResponse.json({})
+    await signInOnResponse(new NextRequest(issuer, { headers: { cookie } }), res, { sub, credentialVersion: 0, authTime: now, currentTenantId: null })
+    cookie = res.cookies.getAll().map((c) => `${c.name}=${c.value}`).join('; ')
+  }
+  as('bob', null, { authTime: now })
+  const visit = async (extra: Record<string, string>) =>
+    new URL((await authorize(new NextRequest(`${issuer}/oauth/authorize?${new URLSearchParams({ ...authorizeParams(p), ...extra })}`, { headers: { cookie } }))).headers.get('location')!)
+  const chooser = await visit({ max_age: '600', login_hint: 'alice' })
+  assert.deepEqual([chooser.pathname, chooser.searchParams.get('reauth')], ['/login', '1'])
+  const back = Object.fromEntries(new URL(chooser.searchParams.get('callbackUrl')!, issuer).searchParams)
+  assert.deepEqual([back.login_hint, back.max_age], ['alice', '600'])
+  assert.equal((await visit(back)).pathname, '/oauth/consent', '用户选过后不再打断')
+  const undisturbed: Record<string, string>[] = [{ max_age: '600', login_hint: 'bob' }, { max_age: '600', login_hint: 'nobody' }, { login_hint: 'alice' }]
+  for (const extra of undisturbed) {
+    assert.equal((await visit(extra)).pathname, '/oauth/consent', JSON.stringify(extra))
+  }
 })
 
 test('the account notice address follows the redirect URIs and is advertised', async () => {

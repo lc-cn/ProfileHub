@@ -202,7 +202,7 @@ export default async function OAuth2DocsPage() {
               <strong className="text-foreground">谁可以登录</strong>：默认所有 ProfileHub 用户；设为“仅本组织成员”后，其他用户会带着 <Code>error=access_denied</Code> 回到回调地址；设为“仅已分配角色的人”后，只有在“角色”标签里单独分配过角色的人能登录。停用应用会立即停止授权、换令牌与刷新。
             </li>
             <li>
-              <strong className="text-foreground">要求重新登录</strong>：授权请求可带 <Code>prompt=login</Code> 或 <Code>max_age</Code>（秒）。下游必须校验 ID Token 里的 <Code>auth_time</Code> 和 <Code>sub</Code>，不能只依赖请求参数。用户可以在同一浏览器登录多个账号，需要让用户重新选择时可带 <Code>prompt=select_account</Code>。
+              <strong className="text-foreground">要求重新登录</strong>：授权请求可带 <Code>prompt=login</Code> 或 <Code>max_age</Code>（秒）。用户先选择一个已登录的账号，再验证是本人；带 <Code>login_hint=&lt;sub&gt;</Code> 可让对应的账号排在最前。下游必须校验 ID Token 里的 <Code>auth_time</Code> 和 <Code>sub</Code>，不能只依赖请求参数。用户可以在同一浏览器登录多个账号，需要让用户重新选择时可带 <Code>prompt=select_account</Code>。
             </li>
             <li>
               <strong className="text-foreground">更换密钥</strong>：可让旧密钥继续有效 24 小时或 7 天，便于不停机切换。

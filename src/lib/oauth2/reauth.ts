@@ -34,6 +34,12 @@ export function reauthRequired(request: ReauthRequest, authTime: number | null |
   return promptLogin || now - authTime > maxAge!
 }
 
+/** `login_hint` 指的是不是这个账号（账号 ID 或邮箱）。只用于展示和预选，不能当作登录证明 */
+export function matchesLoginHint(sp: URLSearchParams, account: { id: string; email: string }): boolean {
+  const hint = sp.get('login_hint')?.trim().toLowerCase()
+  return !!hint && (hint === account.id.toLowerCase() || hint === account.email.toLowerCase())
+}
+
 /** 下游要求由用户选择账号（`prompt=select_account`） */
 export function selectAccountRequested(sp: URLSearchParams): boolean {
   return (sp.get('prompt') ?? '').split(/\s+/).includes('select_account')

@@ -4,6 +4,7 @@ import { connection } from 'next/server'
 import { Suspense } from 'react'
 import { LoginForm } from '@/app/login/login-form'
 import { AuthFallback } from '@/components/layout/auth-frame'
+import { listConfirmableAccounts } from '@/lib/account-confirm'
 import { listBrowserAccounts } from '@/lib/browser-accounts'
 import { githubConfigured } from '@/lib/github-login'
 import { mailConfigured } from '@/lib/mailer'
@@ -11,14 +12,19 @@ import { registrationOpen } from '@/lib/tenant-policy'
 
 export const metadata: Metadata = { title: '登录' }
 
-export default async function LoginPage() {
+type SearchParams = Promise<Record<string, string | string[] | undefined>>
+
+export default async function LoginPage({ searchParams }: { searchParams: SearchParams }) {
   // 登录方式取决于运行时的环境变量，不能在构建时固定
   await connection()
   const githubEnabled = githubConfigured()
+  const { reauth, callbackUrl } = await searchParams
+  const requestHeaders = await headers()
   return (
     <Suspense fallback={<AuthFallback />}>
       <LoginForm
-        accounts={await listBrowserAccounts(await headers())}
+        accounts={reauth === '1' ? [] : await listBrowserAccounts(requestHeaders)}
+        confirmable={reauth === '1' ? await listConfirmableAccounts(requestHeaders, typeof callbackUrl === 'string' ? callbackUrl : null) : []}
         githubEnabled={githubEnabled}
         registerEnabled={registrationOpen() && (githubEnabled || mailConfigured())}
         resetEnabled={mailConfigured()}

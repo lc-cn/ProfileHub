@@ -25,7 +25,11 @@ type Entry = {
   expiresAt: number
 }
 
-export type BrowserAccount = { id: string; name: string; email: string; image: string | null; current: boolean }
+export type BrowserAccount = {
+  id: string; name: string; email: string; image: string | null; current: boolean
+  /** 该账号上次完成登录或重新验证的时间（秒） */
+  authTime: number | null
+}
 
 type State = { currentId: string | null; entries: Entry[] }
 
@@ -143,7 +147,7 @@ export async function followAuthResponse(req: NextRequest, res: Response): Promi
   for (const cookie of carrier.headers.getSetCookie()) res.headers.append('set-cookie', cookie)
 }
 
-type UserRow = Omit<BrowserAccount, 'current'> & { version: number }
+type UserRow = Omit<BrowserAccount, 'current' | 'authTime'> & { version: number }
 
 async function activeUsers(entries: Entry[]): Promise<Map<string, UserRow>> {
   if (!entries.length) return new Map()
@@ -168,15 +172,21 @@ export async function listBrowserAccounts(headers: Headers): Promise<BrowserAcco
     if (!user || user.version !== e.version) return []
     const { version: _version, ...account } = user
     void _version
-    return [{ ...account, current: e.id === currentId }]
+    return [{ ...account, current: e.id === currentId, authTime: e.authTime }]
   })
 }
 
-/** 切换到已登录的账号；该账号的登录已失效时返回 false，并从列表移除 */
-export async function switchAccountOnResponse(req: NextRequest, res: NextResponse, userId: string): Promise<boolean> {
+/**
+ * 切换到已登录的账号；该账号的登录已失效时返回 false，并从列表移除。
+ * `confirmed` 表示刚核对过是本人，此时更新登录时间；其余情况沿用原来的登录时间。
+ */
+export async function switchAccountOnResponse(
+  req: NextRequest, res: NextResponse, userId: string, { confirmed = false } = {}
+): Promise<boolean> {
   const state = await readState(req.headers)
-  const entry = state.entries.find((e) => e.id === userId)
-  if (!entry) return false
+  const found = state.entries.find((e) => e.id === userId)
+  if (!found) return false
+  const entry = confirmed ? { ...found, authTime: nowSec() } : found
   const others = state.entries.filter((e) => e.id !== userId)
   if ((await activeUsers([entry])).get(userId)?.version !== entry.version) {
     await save(req, res, { currentId: state.currentId, entries: others })
@@ -187,11 +197,18 @@ export async function switchAccountOnResponse(req: NextRequest, res: NextRespons
     // 组织身份和权限由 auth.ts 在每次读取会话时按数据库补全
     Object.assign(claims, { currentTenantId: entry.tenantId, tenantRole: null, tenantPermissionCodes: null })
   }
-  // 沿用原来的登录：登录时间不更新；凭据版本取原值，与此同时改密码也会让它失效
+  // 凭据版本取原值：与此同时改密码也会让它失效
   Object.assign(claims, { authTime: entry.authTime ?? undefined, credentialVersion: entry.version })
   await writeSession(req, res, claims)
   await save(req, res, { currentId: userId, entries: [entry, ...others] })
   return true
+}
+
+/** 所选账号的登录已失效；`from` 上已写好的 Cookie 一并带回 */
+export function signedOutResponse(from?: NextResponse): NextResponse {
+  const res = NextResponse.json({ error: '该账号的登录已失效，请重新登录', code: 'signed_out' }, { status: 409 })
+  for (const cookie of from?.cookies.getAll() ?? []) res.cookies.set(cookie)
+  return res
 }
 
 /** 退出一个账号，或（`userId` 为 null）退出全部账号；不会自动换到其他账号 */

@@ -7,6 +7,7 @@ import { getCsrfToken, signIn } from 'next-auth/react'
 import { startAuthentication } from '@simplewebauthn/browser'
 import type { AuthenticationResponseJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/types'
 import { ArrowLeft, BookOpen, ChevronRight, Fingerprint, UserPlus } from 'lucide-react'
+import { ConfirmAccount } from '@/app/login/confirm-account'
 import { AccountList } from '@/components/accounts/account-list'
 import { Field, PasswordInput } from '@/components/common/field'
 import { FormAlert } from '@/components/common/form-dialog'
@@ -19,6 +20,7 @@ import { useAccounts } from '@/hooks/use-accounts'
 import { useErrorText } from '@/hooks/use-error-text'
 import { useI18n } from '@/i18n/context'
 import { zh } from '@/i18n/messages/zh'
+import type { ConfirmableAccount } from '@/lib/account-confirm'
 import type { BrowserAccount } from '@/lib/browser-accounts'
 import { localCallbackUrl } from '@/lib/local-callback-url'
 import { requestJson, RequestError } from '@/lib/request-json'
@@ -29,8 +31,10 @@ function urlErrorKey(code: string): string {
   return code in zh.githubErrors ? `githubErrors.${code}` : 'login.errorGeneric'
 }
 
-export function LoginForm({ accounts, githubEnabled, registerEnabled, resetEnabled }: {
+export function LoginForm({ accounts, confirmable, githubEnabled, registerEnabled, resetEnabled }: {
   accounts: BrowserAccount[]
+  /** 应用要求重新验证时可选的账号 */
+  confirmable: ConfirmableAccount[]
   githubEnabled: boolean
   registerEnabled: boolean
   resetEnabled: boolean
@@ -41,9 +45,10 @@ export function LoginForm({ accounts, githubEnabled, registerEnabled, resetEnabl
   const urlError = searchParams.get('error')
   const reauth = searchParams.get('reauth') === '1'
   const add = searchParams.get('add') === '1'
-  // 重新登录必须真的登录一次，添加账号要的是另一个账号，这两种情况不列出已登录的账号
-  const canChoose = accounts.length > 0 && !reauth && !add
-  const [choosing, setChoosing] = useState(canChoose && !urlError)
+  // 重新验证时先选账号，再验证所选的那个；添加账号要的是另一个账号，不列出已登录的
+  const canChoose = (reauth ? confirmable : accounts).length > 0 && !add
+  const [choosing, setChoosing] = useState(canChoose && (reauth || !urlError))
+  const [confirming, setConfirming] = useState<ConfirmableAccount>()
   const account = useAccounts()
 
   const [email, setEmail] = useState('')
@@ -120,15 +125,36 @@ export function LoginForm({ accounts, githubEnabled, registerEnabled, resetEnabl
     </Field>
   )
 
+  if (confirming) {
+    return (
+      <ConfirmAccount
+        account={confirming}
+        callbackUrl={localCallbackUrl(searchParams.get('callbackUrl'), window.location.origin)}
+        onBack={() => setConfirming(undefined)}
+        onUseFullSignIn={() => {
+          setEmail(confirming.email)
+          setConfirming(undefined)
+          setChoosing(false)
+        }}
+      />
+    )
+  }
+
   if (choosing) {
     return (
-      <AuthFrame title={t('accounts.choose')} description={t('accounts.chooseDescription')}>
+      <AuthFrame title={t(reauth ? 'confirmAccount.choose' : 'accounts.choose')} description={t(reauth ? 'confirmAccount.chooseDescription' : 'accounts.chooseDescription')}>
         <div className="space-y-4">
-          <FormAlert>{account.error}</FormAlert>
+          <FormAlert>{account.error || (reauth ? shownError : '')}</FormAlert>
           <AccountList
-            accounts={accounts}
+            accounts={reauth ? confirmable : accounts}
             busy={account.busy}
-            onSelect={({ id }) => void account.switchTo(id, localCallbackUrl(searchParams.get('callbackUrl'), window.location.origin))}
+            allowCurrent={reauth}
+            hintedId={confirmable.find((a) => a.hinted)?.id}
+            onSelect={({ id }) => {
+              const chosen = confirmable.find((a) => a.id === id)
+              if (chosen && !chosen.fresh) setConfirming(chosen)
+              else void account.switchTo(id, localCallbackUrl(searchParams.get('callbackUrl'), window.location.origin))
+            }}
           />
           <Button type="button" variant="outline" className="w-full" disabled={account.busy !== null} onClick={() => setChoosing(false)}>
             <UserPlus className="size-4" aria-hidden />

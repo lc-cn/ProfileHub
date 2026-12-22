@@ -33,6 +33,7 @@ export async function POST(req: NextRequest) {
     'prompt',
     'max_age',
     'login_after',
+    'login_hint',
   ] as const) {
     const v = body.get(key)
     if (v != null) sp.set(key, v)

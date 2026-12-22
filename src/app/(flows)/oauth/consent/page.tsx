@@ -34,7 +34,7 @@ export default async function OAuthConsentPage({ searchParams }: { searchParams:
   if (codeChallenge) fields.code_challenge = codeChallenge
   if (codeChallengeMethod) fields.code_challenge_method = codeChallengeMethod
   if (nonce) fields.nonce = nonce
-  for (const key of ['prompt', 'max_age', 'login_after']) {
+  for (const key of ['prompt', 'max_age', 'login_after', 'login_hint']) {
     const value = sp.get(key)
     if (value) fields[key] = value
   }

@@ -14,10 +14,10 @@ function GithubMark() {
   )
 }
 
-/** 跳转到 GitHub 登录，或为当前账号绑定 GitHub */
+/** 跳转到 GitHub 登录、为当前账号绑定 GitHub，或重新验证 `accountId` */
 export function GithubButton({ label, request, disabled, className, onError }: {
   label: string
-  request: { intent: 'login' | 'link'; callbackUrl?: string; reauth?: boolean; add?: boolean; password?: string }
+  request: { intent: 'login' | 'link' | 'confirm'; accountId?: string; callbackUrl?: string; reauth?: boolean; add?: boolean; password?: string }
   disabled?: boolean
   className?: string
   onError: (message: string) => void
