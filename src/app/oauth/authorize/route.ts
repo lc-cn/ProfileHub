@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.redirect(reauthLoginUrl(req.nextUrl.origin, req.nextUrl.search))
   }
   if (!(await userMayAccessClient(client, session.user.id))) {
-    return oauthErrRedirect(redirectUri, 'access_denied', '当前账号不在该应用允许登录的组织内', state)
+    return oauthErrRedirect(redirectUri, 'access_denied', '当前账号不在该应用允许登录的范围内', state)
   }
 
   const consent = new URL('/oauth/consent', req.nextUrl.origin)

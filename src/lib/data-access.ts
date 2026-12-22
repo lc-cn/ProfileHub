@@ -8,6 +8,7 @@ import { hashPassword, isPasswordHash } from '@/lib/password'
 import { withWriteTx } from '@/lib/db-tx'
 import { bootstrapConsoleForTenant, CONSOLE_ADMIN_ROLE_CODE, CONSOLE_APPLICATION_CODE } from '@/lib/console-bootstrap'
 import {
+  assertMayChangeDefaultRole,
   assertMayGrantPermissions,
   assertOwner,
   grantBuiltinAdmin,
@@ -20,6 +21,7 @@ import {
   type RoleActor,
   type RoleChangeDetail,
 } from '@/lib/role-policy'
+import { maskEmail } from '@/lib/mask-email'
 import type { Transaction } from '@libsql/client'
 
 export { isUniqueConstraintError }
@@ -74,6 +76,8 @@ function mapRole(row: Record<string, unknown>) {
     id: String(row.id),
     name: String(row.name),
     code: String(row.code ?? ''),
+    /** 应用的默认角色：没有单独分配角色的人按它计算 */
+    isDefault: boolFromSql(row.isDefault ?? 0),
     tenantId: String(row.tenantId ?? ''),
     applicationId: row.applicationId == null ? null : String(row.applicationId),
     /** 为空表示升级前没有任何权限、尚未选择应用的旧角色 */
@@ -730,15 +734,18 @@ export async function deletePermission(id: string, tenantId: string, actor: Role
   })
 }
 
-async function attachRoleRelations(roles: ReturnType<typeof mapRole>[]) {
+/** `users` 中不属于本组织的人标记 `external`，邮箱只显示一部分。 */
+async function attachRoleRelations(roles: ReturnType<typeof mapRole>[], tenantId: string) {
   const db = getDb()
   const ids = roles.map((r) => r.id)
   if (!ids.length) return roles.map((r) => ({ ...r, users: [] as unknown[], permissions: [] as unknown[] }))
   const ph = ids.map(() => '?').join(',')
   const ur = await db.execute({
-    sql: `SELECT ur.*, u."id" as u_id, u."name" as u_name, u."email" as u_email, u."emailVerified" as u_emailVerified, u."image" as u_image, u."avatar" as u_avatar, u."status" as u_status, u."createdAt" as u_createdAt, u."updatedAt" as u_updatedAt
-          FROM "UserRole" ur JOIN "User" u ON u."id" = ur."userId" WHERE ur."roleId" IN (${ph})`,
-    args: ids,
+    sql: `SELECT ur.*, u."id" as u_id, u."name" as u_name, u."email" as u_email, u."emailVerified" as u_emailVerified, u."image" as u_image, u."avatar" as u_avatar, u."status" as u_status, u."createdAt" as u_createdAt, u."updatedAt" as u_updatedAt, ut."userId" IS NULL AS "external"
+          FROM "UserRole" ur JOIN "User" u ON u."id" = ur."userId"
+          LEFT JOIN "UserTenant" ut ON ut."userId" = u."id" AND ut."tenantId" = ?
+          WHERE ur."roleId" IN (${ph})`,
+    args: [tenantId, ...ids],
   })
   const rp = await db.execute({
     sql: `SELECT rp.*, p."id" as p_id, p."name" as p_name, p."code" as p_code, p."description" as p_description, p."featureId" as p_featureId, p."createdAt" as p_createdAt, p."updatedAt" as p_updatedAt
@@ -753,10 +760,11 @@ async function attachRoleRelations(roles: ReturnType<typeof mapRole>[]) {
       userId: String(row.userId),
       roleId: String(row.roleId),
       createdAt: String(row.createdAt),
+      external: !!Number(row.external),
       user: withoutPassword(mapUserRow({
         id: row.u_id,
         name: row.u_name,
-        email: row.u_email,
+        email: Number(row.external) ? maskEmail(String(row.u_email)) : row.u_email,
         emailVerified: row.u_emailVerified,
         image: row.u_image,
         avatar: row.u_avatar,
@@ -804,7 +812,7 @@ export async function listRoles(tenantId: string, search: string) {
   sql += ` ORDER BY a."name", r."createdAt" DESC`
   const r = await db.execute({ sql, args })
   const roles = (r.rows as unknown as Record<string, unknown>[]).map(mapRole)
-  return attachRoleRelations(roles)
+  return attachRoleRelations(roles, tenantId)
 }
 
 export async function getRoleById(id: string, tenantId: string) {
@@ -815,7 +823,7 @@ export async function getRoleById(id: string, tenantId: string) {
   })
   const row = r.rows[0] as unknown as Record<string, unknown> | undefined
   if (!row) return null
-  const [full] = await attachRoleRelations([mapRole(row)])
+  const [full] = await attachRoleRelations([mapRole(row)], tenantId)
   return full
 }
 
@@ -841,7 +849,22 @@ async function roleApplication(tx: Transaction, applicationId: string, tenantId:
   })
   if (!r.rows[0]) throw new RolePolicyError('role_application_required')
   if (isConsoleApplication(r.rows[0].code)) await assertOwner(tx, tenantId, actor)
-  return { applicationId: String(r.rows[0].id), applicationName: String(r.rows[0].name) }
+  return { applicationId: String(r.rows[0].id), applicationName: String(r.rows[0].name), isConsole: isConsoleApplication(r.rows[0].code) }
+}
+
+/** 把应用现有的默认角色换下来（每个应用最多一个），并记录。 */
+async function clearDefaultRole(tx: Transaction, tenantId: string, applicationId: string, applicationName: string, actor: RoleActor) {
+  const r = await tx.execute({
+    sql: `SELECT "id", "name" FROM "Role" WHERE "applicationId" = ? AND "isDefault" = 1`,
+    args: [applicationId],
+  })
+  if (r.rows.length) await tx.batch(r.rows.flatMap((row) => [
+    { sql: `UPDATE "Role" SET "isDefault" = 0, "updatedAt" = ? WHERE "id" = ?`, args: [nowIso(), String(row.id)] },
+    roleChangeEntry({
+      tenantId, action: 'role_updated', actorUserId: actor.userId,
+      role: { id: String(row.id), name: String(row.name), applicationId, applicationName }, detail: { isDefault: false },
+    }),
+  ]))
 }
 
 /** 不属于所选应用的权限会被忽略。 */
@@ -852,24 +875,30 @@ export async function createRole(input: {
   name: string
   description?: string | null
   permissionIds?: string[]
+  isDefault?: boolean
 }, actor: RoleActor) {
   const id = newId()
   const t = nowIso()
   await withWriteTx(async (tx) => {
-    const application = await roleApplication(tx, input.applicationId, input.tenantId, actor)
+    const { isConsole, ...application } = await roleApplication(tx, input.applicationId, input.tenantId, actor)
     const catalog = await applicationPermissions(tx, input.applicationId)
     const permissionIds = [...new Set(input.permissionIds ?? [])].filter((pid) => catalog.has(pid))
     await assertMayGrantPermissions(tx, input.tenantId, actor, input.applicationId, permissionIds)
+    if (input.isDefault) {
+      if (isConsole) throw new RolePolicyError('forbidden_console_default_role')
+      await assertMayChangeDefaultRole(tx, input.tenantId, actor)
+      await clearDefaultRole(tx, input.tenantId, application.applicationId, application.applicationName, actor)
+    }
     await tx.batch([
       {
-        sql: `INSERT INTO "Role" ("id","name","code","description","tenantId","applicationId","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?)`,
-        args: [id, input.name, input.code, input.description ?? null, input.tenantId, input.applicationId, t, t],
+        sql: `INSERT INTO "Role" ("id","name","code","description","tenantId","applicationId","isDefault","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?,?)`,
+        args: [id, input.name, input.code, input.description ?? null, input.tenantId, input.applicationId, input.isDefault ? 1 : 0, t, t],
       },
       ...permissionIds.map((pid) => insertRolePermission(id, pid)),
       roleChangeEntry({
         tenantId: input.tenantId, action: 'role_created', actorUserId: actor.userId,
         role: { id, name: input.name, ...application },
-        detail: { added: permissionIds.map((pid) => catalog.get(pid)!) },
+        detail: { added: permissionIds.map((pid) => catalog.get(pid)!), ...(input.isDefault ? { isDefault: true } : {}) },
       }),
     ])
   })
@@ -877,18 +906,18 @@ export async function createRole(input: {
 }
 
 /**
- * `permissionIds` 省略时保持原有授权不变。应用和编码创建后固定，
+ * `permissionIds`、`isDefault` 省略时保持原样。应用和编码创建后固定，
  * 唯一的例外是升级前没有权限、尚未归属应用的旧角色，可以补选一次应用。
  */
 export async function updateRole(
   id: string,
   tenantId: string,
-  data: { name: string; description?: string | null; permissionIds?: string[]; applicationId?: string; code?: string },
+  data: { name: string; description?: string | null; permissionIds?: string[]; applicationId?: string; code?: string; isDefault?: boolean },
   actor: RoleActor
 ) {
   const found = await withWriteTx(async (tx) => {
     const r = await tx.execute({
-      sql: `SELECT r."name", r."code", r."applicationId", a."code" AS "applicationCode"
+      sql: `SELECT r."name", r."code", r."isDefault", r."applicationId", a."code" AS "applicationCode"
             FROM "Role" r LEFT JOIN "Application" a ON a."id" = r."applicationId" WHERE r."id" = ? AND r."tenantId" = ?`,
       args: [id, tenantId],
     })
@@ -897,7 +926,7 @@ export async function updateRole(
     const applicationId = String(current.applicationId ?? data.applicationId ?? '')
     if (data.applicationId && data.applicationId !== applicationId) throw new RolePolicyError('role_application_fixed')
     if (data.code !== undefined && data.code !== current.code) throw new RolePolicyError('role_code_fixed')
-    const application = await roleApplication(tx, applicationId, tenantId, actor)
+    const { isConsole, ...application } = await roleApplication(tx, applicationId, tenantId, actor)
 
     const before = await tx.execute({ sql: `SELECT "permissionId" FROM "RolePermission" WHERE "roleId" = ?`, args: [id] })
     const held = new Set(before.rows.map((row) => String(row.permissionId)))
@@ -910,16 +939,23 @@ export async function updateRole(
       throw new RolePolicyError('forbidden_builtin_role')
     }
 
+    const wasDefault = !!Number(current.isDefault)
+    const isDefault = data.isDefault ?? wasDefault
+    if (isDefault && isConsole) throw new RolePolicyError('forbidden_console_default_role')
+    if (isDefault !== wasDefault || (isDefault && added.length)) await assertMayChangeDefaultRole(tx, tenantId, actor)
+    if (isDefault && !wasDefault) await clearDefaultRole(tx, tenantId, applicationId, application.applicationName, actor)
+
     const codesOf = (ids: string[]) => ids.map((pid) => catalog.get(pid) ?? pid)
     const detail: RoleChangeDetail = {
       ...(added.length ? { added: codesOf(added) } : {}),
       ...(removed.length ? { removed: codesOf(removed) } : {}),
       ...(current.name !== data.name ? { previousName: String(current.name) } : {}),
+      ...(isDefault !== wasDefault ? { isDefault } : {}),
     }
     await tx.batch([
       {
-        sql: `UPDATE "Role" SET "name"=?, "description"=?, "applicationId"=?, "updatedAt"=? WHERE "id"=?`,
-        args: [data.name, data.description ?? null, applicationId, nowIso(), id],
+        sql: `UPDATE "Role" SET "name"=?, "description"=?, "applicationId"=?, "isDefault"=?, "updatedAt"=? WHERE "id"=?`,
+        args: [data.name, data.description ?? null, applicationId, isDefault ? 1 : 0, nowIso(), id],
       },
       ...removed.map((pid) => ({ sql: `DELETE FROM "RolePermission" WHERE "roleId" = ? AND "permissionId" = ?`, args: [id, pid] })),
       ...added.map((pid) => insertRolePermission(id, pid)),
@@ -1015,7 +1051,7 @@ async function attachUserRoles(
   if (!ids.length) return users.map((u) => ({ ...u, roles: [] as unknown[] })).map(withoutPassword)
   const ph = ids.map(() => '?').join(',')
   const rr = await db.execute({
-    sql: `SELECT ur.*, r."id" as r_id, r."name" as r_name, r."code" as r_code, r."applicationId" as r_applicationId, a."name" as a_name, a."code" as a_code, r."description" as r_description, r."tenantId" as r_tenantId, r."createdAt" as r_createdAt, r."updatedAt" as r_updatedAt
+    sql: `SELECT ur.*, r."id" as r_id, r."name" as r_name, r."code" as r_code, r."isDefault" as r_isDefault, r."applicationId" as r_applicationId, a."name" as a_name, a."code" as a_code, r."description" as r_description, r."tenantId" as r_tenantId, r."createdAt" as r_createdAt, r."updatedAt" as r_updatedAt
           FROM "UserRole" ur JOIN "Role" r ON r."id" = ur."roleId" AND r."tenantId" = ?
           LEFT JOIN "Application" a ON a."id" = r."applicationId"
           WHERE ur."userId" IN (${ph})`,
@@ -1033,6 +1069,7 @@ async function attachUserRoles(
         id: row.r_id,
         name: row.r_name,
         code: row.r_code,
+        isDefault: row.r_isDefault,
         applicationId: row.r_applicationId,
         applicationName: row.a_name,
         applicationCode: row.a_code,

@@ -56,6 +56,9 @@
 | `/api/applications/[id]/oauth` | POST | — | `oauth_client:write` | |
 | `/api/applications/[id]/oauth` | PUT | — | `oauth_client:write` | |
 | `/api/applications/[id]/oauth` | DELETE | — | `oauth_client:write` | |
+| `/api/applications/[id]/assignments` | GET | — | `role:read` | 单独分配过角色的人；组织外账号的邮箱只显示一部分 |
+| `/api/applications/[id]/assignments` | POST | owner / admin | `user:update` | 按邮箱加角色，已有的保留；控制台角色仅 owner，且只能给成员 |
+| `/api/applications/[id]/assignments/[userId]` | PUT | owner / admin | `user:update` | 改为给定的角色，空列表表示全部收回 |
 | `/api/system-config` | GET | — | `system_config:read` | |
 | `/api/system-config` | PUT | 平台管理员 | `system_config:update` | 配置对整个部署生效 |
 
@@ -82,6 +85,8 @@
 - **控制台应用的功能和权限只读**，由系统维护。
 - **owner 始终持有内置管理员角色**（控制台应用中编码为 `admin` 的角色，可以改名）。移交组织时，新 owner 自动获得它；原 owner 的角色不变，由新 owner 决定是否收回。迁移 014 为当时没有该角色的现任 owner 补上。
 - 不是 owner / admin 的成员即使有 `role:update`，也只能往角色里加入自己在该应用已有的权限。
+- **每个应用最多一个默认角色**（`Role.isDefault`）。在本应用没有单独分配角色的人按它计算，查询时得出，不写入 `UserRole`；分配过任意角色后不再叠加。它对所有能登录的人生效，因此只有 owner / admin 能指定它或给它增加权限，控制台应用不能设置。
+- **角色可以分配给组织外的人**，仅限业务应用。按完整邮箱查找，对方须已验证邮箱、未停用、且不由其他组织管理。找不到时统一返回 `account_not_found`，不说明原因，失败次数过多会限流。
 - 升级前没有任何权限的旧角色无法判断归属，`applicationId` 为空，选定应用后才能分配。
 
 每次分配、收回以及角色的新建、修改和删除都写入 `RoleChangeLog`，与变更同时成功或失败。随应用、功能或权限删除而发生的变化也会记录；本人注销账号不逐条记录。

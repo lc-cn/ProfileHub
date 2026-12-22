@@ -7,7 +7,6 @@ import {
   Mail,
   ScrollText,
   Settings,
-  Shield,
   Users,
   type LucideIcon,
 } from 'lucide-react'
@@ -23,7 +22,6 @@ const sections: Record<string, Section> = {
   '/users': { icon: Users, tone: 'jade' },
   '/invitations': { icon: Mail, tone: 'jade' },
   '/applications': { icon: AppWindow, tone: 'aqua' },
-  '/roles': { icon: Shield, tone: 'amber' },
   '/role-changes': { icon: ScrollText, tone: 'amber' },
   '/profile': { icon: CircleUser, tone: 'rose' },
   '/platform': { icon: Building2, tone: 'moss' },

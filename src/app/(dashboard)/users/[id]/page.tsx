@@ -2,6 +2,7 @@ import { notFound, redirect } from 'next/navigation'
 import { auth } from '@/auth'
 import { TenantReadDeniedPanel } from '@/components/access/tenant-read-denied-panel'
 import { MemberDetail } from '@/components/members/member-detail'
+import type { MemberRecord } from '@/components/members/types'
 import { getUserById, listUsers } from '@/lib/data-access'
 import { PermissionCodes } from '@/lib/permission-codes'
 import { sessionHasTenantRead } from '@/lib/tenant-dashboard-nav-permissions'
@@ -30,7 +31,11 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
         tenantRole: member.tenantRole ?? 'member',
         createdAt: member.createdAt,
         identityEditable: member.identityEditable,
-        roles: (member.roles as { role: { id: string; name: string } }[]).map(({ role }) => ({ id: role.id, name: role.name })),
+        roles: (member.roles as { role: MemberRecord['roles'][number] }[]).map(({ role }) => ({
+          id: role.id,
+          name: role.name,
+          application: role.application && { id: role.application.id, name: role.application.name },
+        })),
       }}
     />
   )

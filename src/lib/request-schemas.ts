@@ -15,7 +15,8 @@ export const featureBody = z.object({
 export const permissionBody = z.object({
   name: requiredText('权限名'), code: requiredText('编码'), description, featureId: requiredText('所属功能'),
 })
-const roleFields = { name: requiredText('角色名'), description, permissionIds: idList('权限列表') }
+const roleFields = { name: requiredText('角色名'), description, permissionIds: idList('权限列表'),
+  isDefault: z.boolean({ error: '默认角色格式不正确' }).optional() }
 export const createRoleBody = z.object({
   ...roleFields,
   applicationId: requiredText('所属应用'),
@@ -27,6 +28,12 @@ export const updateRoleBody = z.object({
 })
 
 export const emailField = z.string({ error: '邮箱必填' }).trim().max(320, '邮箱过长').regex(/^[^\s@]+@[^\s@]+$/, '邮箱格式不正确')
+
+const assignedRoleIds = z.array(z.string(), { error: '角色列表格式不正确' }).max(1000, '角色列表过多')
+/** 按邮箱给某人加上本应用的角色，已有的保留 */
+export const addAssignmentBody = z.object({ email: emailField, roleIds: assignedRoleIds.min(1, '请选择角色') })
+/** 把某人在本应用的角色改为给定列表，空列表表示全部收回 */
+export const setAssignmentBody = z.object({ roleIds: assignedRoleIds })
 
 const userFields = {
   name: requiredText('姓名'),

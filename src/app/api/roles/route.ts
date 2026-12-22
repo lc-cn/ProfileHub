@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
     const parsed = await parseJsonBody(request, createRoleBody)
     if (parsed.response) return parsed.response
     const body = parsed.data
-    const { applicationId, code, name, description, permissionIds } = body
+    const { applicationId, code, name, description, permissionIds, isDefault } = body
     const role = await createRole({
       tenantId: tenantRes,
       applicationId,
@@ -44,6 +44,7 @@ export async function POST(request: NextRequest) {
       name,
       description,
       permissionIds,
+      isDefault,
     }, { userId: actor })
     return NextResponse.json(role, { status: 201 })
   } catch (error: unknown) {

@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS "Role" (
     "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "applicationId" TEXT,
     "code" TEXT,
+    "isDefault" BOOLEAN NOT NULL DEFAULT false,
     CONSTRAINT "Role_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "Role_applicationId_fkey" FOREIGN KEY ("applicationId") REFERENCES "Application" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
@@ -235,6 +236,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "VerificationToken_token_key" ON "Verification
 CREATE UNIQUE INDEX IF NOT EXISTS "VerificationToken_identifier_token_key" ON "VerificationToken"("identifier", "token");
 CREATE UNIQUE INDEX IF NOT EXISTS "Role_applicationId_name_key" ON "Role"("applicationId", "name");
 CREATE UNIQUE INDEX IF NOT EXISTS "Role_applicationId_code_key" ON "Role"("applicationId", "code");
+CREATE UNIQUE INDEX IF NOT EXISTS "Role_applicationId_default_key" ON "Role"("applicationId") WHERE "isDefault" = 1;
 CREATE INDEX IF NOT EXISTS "Role_tenantId_idx" ON "Role"("tenantId");
 CREATE INDEX IF NOT EXISTS "RoleChangeLog_tenantId_createdAt_idx" ON "RoleChangeLog"("tenantId", "createdAt");
 CREATE UNIQUE INDEX IF NOT EXISTS "Application_tenantId_name_key" ON "Application"("tenantId", "name");

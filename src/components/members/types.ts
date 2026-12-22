@@ -9,7 +9,7 @@ export type MemberRecord = {
   createdAt: string
   /** 当前操作者能否修改该账号的姓名、邮箱、密码和状态 */
   identityEditable: boolean
-  roles: { id: string; name: string }[]
+  roles: { id: string; name: string; application: { id: string; name: string } | null }[]
 }
 
 export const tenantRoleLabel: Record<TenantRole, string> = {
