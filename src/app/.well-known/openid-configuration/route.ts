@@ -18,6 +18,8 @@ export async function GET() {
       revocation_endpoint: `${issuer}/oauth/revoke`,
       introspection_endpoint: `${issuer}/oauth/introspect`,
       ...(hasJwks ? { jwks_uri: `${issuer}/.well-known/jwks.json` } : {}),
+      backchannel_logout_supported: true,
+      backchannel_logout_session_supported: false,
       code_challenge_methods_supported: ['S256'],
       authorization_response_iss_parameter_supported: true,
       response_modes_supported: ['query'],

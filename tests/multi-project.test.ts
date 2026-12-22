@@ -25,6 +25,7 @@ Object.assign(process.env, {
 })
 delete process.env.OAUTH_RSA_PRIVATE_KEY_B64
 delete process.env.ENFORCE_RBAC_ON_WRITE
+mock.module('../src/lib/run-after.ts', { namedExports: { runAfter: () => {} } })
 mock.module('../src/auth.ts', { namedExports: { auth: async () => session } })
 
 const users = await import('../src/app/api/users/route.ts')
@@ -352,7 +353,7 @@ test('password failures are limited per account and address', async () => {
 })
 
 test('signing keys can be replaced while the previous public key stays published', async () => {
-  const oldToken = await jwt.signIdToken({ sub: 'alice', aud: 'client' })
+  const oldToken = await jwt.signIdToken({ sub: 'alice', aud: 'client', issuedAt: Math.floor(Date.now() / 1000) })
   const oldAccess = await jwt.signAccessToken({ sub: 'alice', aud: 'client', scope: 'openid' })
   process.env.OAUTH_RSA_PRIVATE_KEY_PEM = newPem()
   process.env.OAUTH_RSA_EXTRA_KEYS = JSON.stringify([{ kid: 'oauth-rsa-1', key: Buffer.from(pem).toString('base64') }])
@@ -361,7 +362,7 @@ test('signing keys can be replaced while the previous public key stays published
   const jwks = await jwt.getOAuthJwks()
   assert.deepEqual(jwks.keys.map((k) => k.kid), ['oauth-rsa-2', 'oauth-rsa-1'])
   assert.ok(jwks.keys.every((k) => !('d' in k)), '不得发布私钥参数')
-  for (const value of [oldToken, await jwt.signIdToken({ sub: 'alice', aud: 'client' })]) {
+  for (const value of [oldToken, await jwt.signIdToken({ sub: 'alice', aud: 'client', issuedAt: Math.floor(Date.now() / 1000) })]) {
     await jwtVerify(value, createLocalJWKSet(jwks), { issuer, audience: 'client' })
     assert.equal((await jwt.verifyIdTokenHint(value)).sub, 'alice')
   }
@@ -423,12 +424,12 @@ test('health reports readiness without details', async (t) => {
 test('deployment upgrades old, partly migrated and empty databases, and can be repeated', async () => {
   const { deployDatabase } = await import('../scripts/deploy-db.mjs')
   const schema = await readFile(new URL('../sql/schema.sql', import.meta.url), 'utf8')
-  const before010 = schema.replace(/^ +"(accessPolicy|previousClientSecret\w+|platformLockedAt|managedByTenantId|authTime)".*\n/gm, '')
+  const before010 = schema.replace(/^ +"(accessPolicy|previousClientSecret\w+|platformLockedAt|managedByTenantId|authTime|backchannelLogoutUri|platformDisabledAt)".*\n/gm, '')
     .replace(/CREATE TABLE IF NOT EXISTS "Role" \([^;]+;/, (table) => table.replace(/^ +"(applicationId|code)".*\n/gm, '').replace(/,\n +CONSTRAINT "Role_applicationId_fkey".*/, ''))
     .replace(/CREATE[^;]+"RoleChangeLog"[^;]+;/g, '')
     .replace(/CREATE UNIQUE INDEX IF NOT EXISTS "Role_applicationId_name_key"[^;]+;/, 'CREATE UNIQUE INDEX "Role_tenantId_name_key" ON "Role"("tenantId", "name");')
     .replace(/CREATE[^;]+"Role_(applicationId_code_key|tenantId_idx)"[^;]+;/g, '')
-    .replace(/CREATE TABLE IF NOT EXISTS "EmailToken"[\s\S]*?\n\);|CREATE INDEX IF NOT EXISTS "EmailToken_.*/g, '')
+    .replace(/CREATE TABLE IF NOT EXISTS "(EmailToken|OAuth2Grant|LogoutNotice)"[\s\S]*?\n\);|CREATE INDEX IF NOT EXISTS "(EmailToken|LogoutNotice)_.*/g, '')
   const columns = async (client: Client) => (await client.execute(`SELECT t.name AS t, c.name AS c FROM sqlite_master t, pragma_table_info(t.name) c
     WHERE t.type = 'table' AND t.name NOT IN ('SchemaMigration','sqlite_sequence') ORDER BY 1, 2`)).rows.map((r) => `${r.t}.${r.c}`)
   const count = async (client: Client, table: string) => Number((await client.execute(`SELECT COUNT(*) AS n FROM "${table}"`)).rows[0].n)
@@ -449,7 +450,9 @@ test('deployment upgrades old, partly migrated and empty databases, and can be r
     assert.equal((await old.execute('SELECT "accessPolicy" FROM "OAuth2Client"')).rows[0].accessPolicy, 'anyone')
     assert.deepEqual([await count(old, 'Permission'), await count(old, 'RolePermission'), await count(old, 'UserRole')], [22, 22, 1])
     await deployDatabase(old, () => {})
-    assert.deepEqual([await count(old, 'SchemaMigration'), await count(old, 'Application'), await count(old, 'Permission')], [4, 2, 22])
+    assert.deepEqual([await count(old, 'SchemaMigration'), await count(old, 'Application'), await count(old, 'Permission')], [5, 2, 22])
+    // 升级前登录过哪些应用没有记录，按全部登录过处理
+    assert.equal(await count(old, 'OAuth2Grant'), 1)
   })
   await withDb('empty', async (empty) => {
     await deployDatabase(empty, () => {})
@@ -494,8 +497,22 @@ test('applications can require a fresh sign-in and verify when it happened', asy
   const code = new URL((await approve(p, back)).headers.get('location')!).searchParams.get('code')!
   const tokens = await (await exchange(p, code)).json()
   assert.equal(decodeJwt(tokens.id_token).auth_time, Number(back.login_after))
+  assert.ok(await one('SELECT 1 FROM "OAuth2Grant" WHERE "userId" = ? AND "clientId" = ?', ['bob', p.clientId]))
   const refreshed = await (await refresh(p, tokens.refresh_token)).json()
   assert.equal(decodeJwt(refreshed.id_token).auth_time, undefined)
+})
+
+test('the account notice address follows the redirect URIs and is advertised', async () => {
+  const uri = 'https://shop.example.test/logout'
+  const p = await createProject('notice', { backchannelLogoutUri: uri })
+  as('alice', p.tenantId)
+  const update = (body: object) => oauth.PUT(json('PUT', body), ctx(p.appId))
+  const stored = async () => (await one('SELECT "backchannelLogoutUri" AS uri FROM "OAuth2Client" WHERE "clientId" = ?', [p.clientId])).uri
+  assert.equal((await (await update({ name: 'Renamed' })).json()).backchannelLogoutUri, uri)
+  assert.equal((await update({ redirectUris: ['https://moved.example.test/callback'] })).status, 400)
+  assert.equal(await stored(), uri)
+  assert.equal((await update({ backchannelLogoutUri: '' })).status, 200)
+  assert.equal(await stored(), null)
 })
 
 test('upgrading splits mixed roles by application without changing what anyone may do', async () => {

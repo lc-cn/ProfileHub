@@ -5,7 +5,7 @@ import { findUserByEmail, getUserByIdGlobal } from '@/lib/data-access'
 import { getAppBaseUrl } from '@/lib/webauthn-rp'
 import { clientIpFromHeaders } from '@/lib/client-ip'
 import { failureLimitExceeded, mailLimits, passwordFailureLimits, recordFailure, reserveRequest } from '@/lib/failure-limit'
-import { mailConfigured, sendMail } from '@/lib/mailer'
+import { MailSendError, mailConfigured, sendMail } from '@/lib/mailer'
 import { verifyLoginPassword } from '@/lib/password'
 import { getUserMfaRow, hashRecoveryToken, insertMfaRecoveryToken, newRecoveryPlainToken } from '@/lib/security-data-access'
 
@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
     if (!canMail && !recoveryLogEnabled()) {
       return NextResponse.json({ error: '当前无法发送恢复邮件，请联系管理员' }, { status: 503 })
     }
-    if (!(await reserveRequest(mailLimits(user.email, clientIpFromHeaders(req.headers))))) {
+    if (!(await reserveRequest(mailLimits(user.email, clientIpFromHeaders(req.headers), 'recovery')))) {
       return NextResponse.json({ error: '请求过于频繁，请稍后再试' }, { status: 429 })
     }
 
@@ -90,6 +90,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true })
   } catch (e) {
     console.error(e)
+    if (e instanceof MailSendError) return NextResponse.json({ error: '邮件发送失败，请稍后再试' }, { status: 500 })
     return NextResponse.json({ error: '请求失败' }, { status: 500 })
   }
 }

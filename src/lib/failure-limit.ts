@@ -88,13 +88,17 @@ export async function reserveRequest(limits: RequestLimit[]): Promise<boolean> {
 
 const DAY = 86_400
 
-/** 每个收件人和每个来源的发信上限，防止被用来骚扰他人；总量上限保护发信域名 */
-export function mailLimits(email: string, ip: string): RequestLimit[] {
+/**
+ * 每个收件人和每个来源的发信上限，防止被用来骚扰他人；总量上限保护发信域名。
+ * 恢复邮件按收件人单独计数：他人反复用同一邮箱申请注册时，邮箱主人仍能恢复。
+ */
+export function mailLimits(email: string, ip: string, kind: 'verify' | 'recovery' = 'verify'): RequestLimit[] {
+  const to = kind === 'recovery' ? 'mail-recovery' : 'mail-to'
   return [
     { name: 'mail-ip', parts: [ip], max: 10, windowSec: WINDOW_SEC },
     { name: 'mail-ip-day', parts: [ip], max: 40, windowSec: DAY },
-    { name: 'mail-to', parts: [email.toLowerCase()], max: 3, windowSec: WINDOW_SEC },
-    { name: 'mail-to-day', parts: [email.toLowerCase()], max: 8, windowSec: DAY },
+    { name: to, parts: [email.toLowerCase()], max: 3, windowSec: WINDOW_SEC },
+    { name: `${to}-day`, parts: [email.toLowerCase()], max: 8, windowSec: DAY },
     { name: 'mail-all', parts: [], max: 100, windowSec: WINDOW_SEC },
   ]
 }

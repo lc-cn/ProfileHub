@@ -156,6 +156,8 @@ export async function signIdToken(params: {
   aud: string
   nonce?: string | null
   authTime?: number | null
+  /** 须在核对账号状态之前取得，保证不晚于随后发生的停用 */
+  issuedAt: number
   email?: string
   emailVerified?: boolean
   name?: string
@@ -172,7 +174,7 @@ export async function signIdToken(params: {
   if (params.nonce) body.nonce = params.nonce
   if (params.authTime != null) body.auth_time = params.authTime
 
-  const expUnix = Math.floor(Date.now() / 1000) + ttlSeconds(params.expiresInSeconds ?? undefined)
+  const expUnix = params.issuedAt + ttlSeconds(params.expiresInSeconds ?? undefined)
   const rsa = await getRsaMaterial()
   if (rsa) {
     return new SignJWT(body)
@@ -180,11 +182,46 @@ export async function signIdToken(params: {
       .setIssuer(issuer)
       .setSubject(params.sub)
       .setAudience(params.aud)
-      .setIssuedAt()
+      .setIssuedAt(params.issuedAt)
       .setExpirationTime(expUnix)
       .sign(rsa.privateKey)
   }
   throw new Error('OIDC ID Token 签发需要配置 RSA 私钥')
+}
+
+export type LogoutReason = 'disabled' | 'deleted'
+
+const RISC = 'https://schemas.openid.net/secevent/risc/event-type'
+
+/**
+ * OIDC Back-Channel Logout 令牌。没有 nonce 和 sid，表示该用户的全部会话。
+ * 重试时 `jti` 与 `toe`（事件发生时间）不变，接收方据此去重并忽略晚到的通知。
+ */
+export async function signLogoutToken(params: {
+  jti: string
+  sub: string
+  aud: string
+  toe: number
+  reason: LogoutReason
+}): Promise<string> {
+  const rsa = await getRsaMaterial()
+  if (!rsa) throw new Error('登出通知需要配置 RSA 私钥')
+  const now = Math.floor(Date.now() / 1000)
+  return new SignJWT({
+    toe: params.toe,
+    events: {
+      'http://schemas.openid.net/event/backchannel-logout': {},
+      [`${RISC}/${params.reason === 'deleted' ? 'account-purged' : 'account-disabled'}`]: {},
+    },
+  })
+    .setProtectedHeader({ alg: 'RS256', kid: currentKid(), typ: 'logout+jwt' })
+    .setIssuer(getOAuthIssuer())
+    .setSubject(params.sub)
+    .setAudience(params.aud)
+    .setJti(params.jti)
+    .setIssuedAt(now)
+    .setExpirationTime(now + 120)
+    .sign(rsa.privateKey)
 }
 
 /** Logout hints may be expired, but must still be signed ID tokens for this issuer. */
@@ -193,7 +230,7 @@ export async function verifyIdTokenHint(token: string): Promise<JWTPayload> {
   const payload = JSON.parse(new TextDecoder().decode(verified.payload)) as JWTPayload
   if (payload.iss !== getOAuthIssuer() || typeof payload.sub !== 'string' ||
       typeof payload.aud !== 'string' || typeof payload.exp !== 'number' ||
-      typeof payload.iat !== 'number' || payload.token_use != null) throw new Error('invalid ID token hint')
+      typeof payload.iat !== 'number' || payload.token_use != null || payload.events != null) throw new Error('invalid ID token hint')
   return payload
 }
 

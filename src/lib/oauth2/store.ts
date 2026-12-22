@@ -10,6 +10,8 @@ export type OAuth2ClientRow = {
   /** Application.status；停用后不再授权或签发令牌 */
   applicationActive: boolean
   accessPolicy: 'anyone' | 'tenant_members'
+  /** 停用或删除账号后接收通知的地址 */
+  backchannelLogoutUri: string | null
   previousClientSecretHash: string | null
   previousClientSecretExpiresAt: string | null
   clientId: string
@@ -57,6 +59,7 @@ export function mapOAuth2ClientRow(row: Record<string, unknown>): OAuth2ClientRo
         : '',
     applicationActive: row.applicationStatus === undefined || boolFromSql(row.applicationStatus),
     accessPolicy: row.accessPolicy === 'tenant_members' ? 'tenant_members' : 'anyone',
+    backchannelLogoutUri: row.backchannelLogoutUri == null ? null : String(row.backchannelLogoutUri),
     previousClientSecretHash: row.previousClientSecretHash == null ? null : String(row.previousClientSecretHash),
     previousClientSecretExpiresAt:
       row.previousClientSecretExpiresAt == null ? null : String(row.previousClientSecretExpiresAt),
@@ -246,6 +249,16 @@ export async function consumeAuthorizationCode(code: string, binding: {
     nonce: row.nonce == null ? null : String(row.nonce),
     authTime: row.authTime == null ? null : Number(row.authTime),
   }
+}
+
+/** 按 clientId 关联且没有外键的表，删除客户端时须一并清理 */
+export const OAUTH_CLIENT_TABLES = ['OAuth2RefreshToken', 'OAuth2AuthorizationCode', 'OAuth2Grant', 'LogoutNotice']
+
+/** 记录用户登录过的应用，停用账号时据此通知 */
+export async function recordGrant(userId: string, clientId: string): Promise<void> {
+  await getDb().execute({
+    sql: `INSERT OR IGNORE INTO "OAuth2Grant" ("userId","clientId") VALUES (?,?)`, args: [userId, clientId],
+  })
 }
 
 export function hashOpaqueToken(plain: string): string {

@@ -59,7 +59,7 @@ const withAuth = auth((req) => {
   if (pathname.startsWith('/api/auth')) {
     return NextResponse.next()
   }
-  if (pathname.startsWith('/.well-known') || pathname === '/api/health') {
+  if (pathname.startsWith('/.well-known') || pathname === '/api/health' || pathname === '/api/cron/logout-notices') {
     return NextResponse.next()
   }
   // 恢复和注册页面供未登录的用户使用，由邮件链接中的一次性凭据保护

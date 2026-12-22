@@ -34,6 +34,7 @@ function pickClientFields(body: NonNullable<Awaited<ReturnType<typeof readBody>>
     refreshTokenTtlDays: body.refreshTokenTtlDays,
     authorizationCodeTtlMinutes: body.authorizationCodeTtlMinutes,
     accessPolicy: body.accessPolicy,
+    backchannelLogoutUri: body.backchannelLogoutUri,
   }
 }
 

@@ -41,6 +41,24 @@ export function normalizeRedirectUris(value: unknown, existing: string[] = []): 
   return uris
 }
 
+/**
+ * 停用通知的接收地址。必须是 https，且与某个回调地址同源：
+ * 服务器会主动访问它，不能被用来请求与该应用无关的主机。
+ */
+export function normalizeBackchannelLogoutUri(value: unknown, redirectUris: string[]): string | null {
+  const text = value == null ? '' : String(value).trim()
+  if (!text) return null
+  const problem = redirectUriProblem(text)
+  if (problem) throw new OAuthClientInputError(`停用通知地址无效（${problem}）`)
+  const { protocol, origin, hostname } = new URL(text)
+  if (protocol !== 'https:') throw new OAuthClientInputError('停用通知地址须为 https')
+  if (/^\[|^[\d.]+$|(^|\.)localhost$/.test(hostname.replace(/\.+$/, ''))) throw new OAuthClientInputError('停用通知地址须使用公网域名')
+  if (!redirectUris.some((uri) => new URL(uri).origin === origin)) {
+    throw new OAuthClientInputError('停用通知地址须与某个回调 URI 使用相同的域名和端口')
+  }
+  return text
+}
+
 /** 展示用链接会渲染到同意页，只接受 http(s)。 */
 export function normalizeDisplayUrl(value: unknown, label: string): string | null {
   const text = value == null ? '' : String(value).trim()
