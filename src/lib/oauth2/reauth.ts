@@ -34,6 +34,11 @@ export function reauthRequired(request: ReauthRequest, authTime: number | null |
   return promptLogin || now - authTime > maxAge!
 }
 
+/** 下游要求由用户选择账号（`prompt=select_account`） */
+export function selectAccountRequested(sp: URLSearchParams): boolean {
+  return (sp.get('prompt') ?? '').split(/\s+/).includes('select_account')
+}
+
 /** 登录完成后回到授权端点的地址，带上本次要求登录的时间。 */
 export function authorizeCallbackPath(search: string): string {
   const sp = new URLSearchParams(search)

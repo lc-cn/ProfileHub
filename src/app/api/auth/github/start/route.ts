@@ -28,6 +28,7 @@ export async function POST(req: NextRequest) {
       userId,
       callbackUrl: localCallbackUrl(typeof body.callbackUrl === 'string' ? body.callbackUrl : null, getWebAuthnExpectedOrigin()),
       reauth: body.reauth === true,
+      add: body.add === true,
     })
     // Cookie 单条上限约 4KB，过长的返回地址会让整个流程失效
     if (flow.callbackUrl.length > 2000) flow.callbackUrl = '/'

@@ -6,7 +6,8 @@ import { useSearchParams } from 'next/navigation'
 import { getCsrfToken, signIn } from 'next-auth/react'
 import { startAuthentication } from '@simplewebauthn/browser'
 import type { AuthenticationResponseJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/types'
-import { BookOpen, ChevronRight, Fingerprint } from 'lucide-react'
+import { ArrowLeft, BookOpen, ChevronRight, Fingerprint, UserPlus } from 'lucide-react'
+import { AccountList } from '@/components/accounts/account-list'
 import { Field, PasswordInput } from '@/components/common/field'
 import { FormAlert } from '@/components/common/form-dialog'
 import { AuthFrame } from '@/components/layout/auth-frame'
@@ -14,9 +15,11 @@ import { GithubButton } from '@/components/oauth/github-button'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useAccounts } from '@/hooks/use-accounts'
 import { useErrorText } from '@/hooks/use-error-text'
 import { useI18n } from '@/i18n/context'
 import { zh } from '@/i18n/messages/zh'
+import type { BrowserAccount } from '@/lib/browser-accounts'
 import { localCallbackUrl } from '@/lib/local-callback-url'
 import { requestJson, RequestError } from '@/lib/request-json'
 
@@ -26,11 +29,22 @@ function urlErrorKey(code: string): string {
   return code in zh.githubErrors ? `githubErrors.${code}` : 'login.errorGeneric'
 }
 
-export function LoginForm({ githubEnabled, registerEnabled, resetEnabled }: { githubEnabled: boolean; registerEnabled: boolean; resetEnabled: boolean }) {
+export function LoginForm({ accounts, githubEnabled, registerEnabled, resetEnabled }: {
+  accounts: BrowserAccount[]
+  githubEnabled: boolean
+  registerEnabled: boolean
+  resetEnabled: boolean
+}) {
   const { t } = useI18n()
   const errorText = useErrorText()
   const searchParams = useSearchParams()
   const urlError = searchParams.get('error')
+  const reauth = searchParams.get('reauth') === '1'
+  const add = searchParams.get('add') === '1'
+  // 重新登录必须真的登录一次，添加账号要的是另一个账号，这两种情况不列出已登录的账号
+  const canChoose = accounts.length > 0 && !reauth && !add
+  const [choosing, setChoosing] = useState(canChoose && !urlError)
+  const account = useAccounts()
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -106,10 +120,32 @@ export function LoginForm({ githubEnabled, registerEnabled, resetEnabled }: { gi
     </Field>
   )
 
+  if (choosing) {
+    return (
+      <AuthFrame title={t('accounts.choose')} description={t('accounts.chooseDescription')}>
+        <div className="space-y-4">
+          <FormAlert>{account.error}</FormAlert>
+          <AccountList
+            accounts={accounts}
+            busy={account.busy}
+            onSelect={({ id }) => void account.switchTo(id, localCallbackUrl(searchParams.get('callbackUrl'), window.location.origin))}
+          />
+          <Button type="button" variant="outline" className="w-full" disabled={account.busy !== null} onClick={() => setChoosing(false)}>
+            <UserPlus className="size-4" aria-hidden />
+            {t('accounts.useAnother')}
+          </Button>
+          <Button type="button" variant="ghost" className="w-full text-muted-foreground" loading={account.busy === 'all'} disabled={account.busy !== null} onClick={() => void account.signOutAll()}>
+            {t('accounts.signOutAll')}
+          </Button>
+        </div>
+      </AuthFrame>
+    )
+  }
+
   return (
     <AuthFrame
-      title={t('login.title')}
-      description={t(searchParams.get('reauth') === '1' ? 'login.reauth' : 'nav.tagline')}
+      title={t(add ? 'accounts.add' : 'login.title')}
+      description={t(reauth ? 'login.reauth' : add ? 'accounts.addDescription' : 'nav.tagline')}
       footer={
         <Link href="/docs" data-tone="coral" className="soft-card app-card-link flex items-center gap-4 p-4">
           <span className="app-tone-tile size-10"><BookOpen className="size-5" aria-hidden /></span>
@@ -121,6 +157,12 @@ export function LoginForm({ githubEnabled, registerEnabled, resetEnabled }: { gi
         </Link>
       }
     >
+      {canChoose ? (
+        <Button type="button" variant="ghost" size="sm" className="-mt-2 mb-4 text-muted-foreground" disabled={busy} onClick={() => setChoosing(true)}>
+          <ArrowLeft className="size-4" aria-hidden />
+          {t('accounts.backToChoose')}
+        </Button>
+      ) : null}
       <Tabs defaultValue="password" onValueChange={() => setError('')}>
         <TabsList className="grid w-full grid-cols-2" aria-label={t('ui.signInMethod')}>
           <TabsTrigger value="password" disabled={busy}>{t('login.modePassword')}</TabsTrigger>
@@ -172,7 +214,7 @@ export function LoginForm({ githubEnabled, registerEnabled, resetEnabled }: { gi
           <GithubButton
             className="w-full"
             label={t('login.oauthGithub')}
-            request={{ intent: 'login', callbackUrl: searchParams.get('callbackUrl') ?? undefined, reauth: searchParams.get('reauth') === '1' }}
+            request={{ intent: 'login', callbackUrl: searchParams.get('callbackUrl') ?? undefined, reauth, add }}
             disabled={busy}
             onError={setError}
           />

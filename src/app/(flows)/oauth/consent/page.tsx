@@ -1,5 +1,9 @@
+import { headers } from 'next/headers'
 import { auth } from '@/auth'
 import { ConsentInvalid, ConsentView } from '@/components/oauth/consent-view'
+import { listBrowserAccounts } from '@/lib/browser-accounts'
+import { userMayAccessClient } from '@/lib/oauth2/client-access'
+import { authorizeCallbackPath, selectAccountRequested } from '@/lib/oauth2/reauth'
 import { validateAuthorizeSearchParams } from '@/lib/oauth2/validate-authorize'
 import { getOAuth2ClientByClientId } from '@/lib/oauth2/store'
 
@@ -18,7 +22,7 @@ export default async function OAuthConsentPage({ searchParams }: { searchParams:
     return <ConsentInvalid />
   }
 
-  const { clientId, redirectUri, scope, state, codeChallenge, codeChallengeMethod, nonce, responseType } =
+  const { client, clientId, redirectUri, scope, state, codeChallenge, codeChallengeMethod, nonce, responseType } =
     validated.data
   const row = await getOAuth2ClientByClientId(clientId)
   const appName = row?.name ?? clientId
@@ -38,5 +42,10 @@ export default async function OAuthConsentPage({ searchParams }: { searchParams:
   if (row?.clientUri) links.push({ href: row.clientUri, kind: 'home' })
   if (row?.policyUri) links.push({ href: row.policyUri, kind: 'privacy' })
   if (row?.tosUri) links.push({ href: row.tosUri, kind: 'terms' })
-  return <ConsentView logoUri={row?.logoUrl} applicationName={appName} account={session?.user?.email || session?.user?.name || ''} redirectUri={redirectUri} fields={fields} links={links} />
+  const userId = session?.user?.id ?? ''
+  const addAccountUrl = `/login?${new URLSearchParams({ add: '1', callbackUrl: authorizeCallbackPath(new URLSearchParams(fields).toString()) })}`
+  return <ConsentView logoUri={row?.logoUrl} applicationName={appName}
+    account={{ id: userId, label: session?.user?.email || session?.user?.name || '' }}
+    accounts={await listBrowserAccounts(await headers())} allowed={!!userId && (await userMayAccessClient(client, userId))}
+    choose={selectAccountRequested(sp)} addAccountUrl={addAccountUrl} redirectUri={redirectUri} fields={fields} links={links} />
 }

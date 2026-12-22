@@ -1,10 +1,14 @@
 'use client'
 
 import Link from 'next/link'
-import { Check, CircleUserRound } from 'lucide-react'
+import { Check, CircleUserRound, UserPlus } from 'lucide-react'
+import { AccountList } from '@/components/accounts/account-list'
+import { useAccounts } from '@/hooks/use-accounts'
 import { useI18n } from '@/i18n/context'
 import { Button } from '@/components/ui/button'
+import { FormAlert } from '@/components/common/form-dialog'
 import { AuthFrame } from '@/components/layout/auth-frame'
+import type { BrowserAccount } from '@/lib/browser-accounts'
 
 const scopeDescriptions: Record<string, [string, string]> = {
   openid: ['确认你的身份，并向应用提供账号标识。', 'Confirm your identity and share your account identifier.'],
@@ -14,12 +18,21 @@ const scopeDescriptions: Record<string, [string, string]> = {
   offline_access: ['允许应用在访问令牌过期后使用刷新令牌继续访问已同意的信息，直到刷新令牌过期或被撤销。', 'Let the app renew access to the information you approve until its refresh token expires or is revoked.'],
 }
 
-export function ConsentView({ applicationName, logoUri, account, redirectUri, fields, links }: {
-  applicationName: string; logoUri?: string | null; account: string; redirectUri: string; fields: Record<string, string>
+export function ConsentView({ applicationName, logoUri, account, accounts, allowed, choose, addAccountUrl, redirectUri, fields, links }: {
+  applicationName: string; logoUri?: string | null; account: { id: string; label: string }
+  /** 这个浏览器里已登录的账号 */
+  accounts: BrowserAccount[]
+  /** 当前账号能否登录该应用 */
+  allowed: boolean
+  /** 应用要求用户选择账号 */
+  choose: boolean
+  addAccountUrl: string; redirectUri: string; fields: Record<string, string>
   links: { href: string; kind: 'home' | 'privacy' | 'terms' }[]
 }) {
-  const { locale } = useI18n()
+  const { locale, t } = useI18n()
   const zh = locale === 'zh'
+  const accountSwitch = useAccounts()
+  const several = accounts.length > 1
   const destination = new URL(redirectUri).host
   const labels = { home: zh ? '应用主页' : 'Application website', privacy: zh ? '隐私政策' : 'Privacy policy', terms: zh ? '服务条款' : 'Terms' }
   return (
@@ -39,10 +52,31 @@ export function ConsentView({ applicationName, logoUri, account, redirectUri, fi
           )}
           <div className="min-w-0">
             <p className="text-[0.8125rem] text-muted-foreground">{zh ? '正在使用的账号' : 'Your account'}</p>
-            <p className="break-all font-medium">{account}</p>
+            <p className="break-all font-medium">{account.label}</p>
           </div>
         </div>
-        <section aria-labelledby="requested-access">
+        <FormAlert>{accountSwitch.error}</FormAlert>
+        {allowed ? null : (
+          <p role="alert" className="rounded-xl bg-warning-soft px-4 py-3 text-sm text-warning">
+            {zh ? '当前账号不在该应用允许登录的范围内，请换一个账号。' : 'This account is not allowed to sign in to the application. Choose another account.'}
+          </p>
+        )}
+        {several || choose || !allowed ? (
+          <section aria-labelledby="choose-account" className="space-y-3">
+            <h2 id="choose-account" className="text-base font-semibold">{t('accounts.switchTo')}</h2>
+            {several ? (
+              <AccountList
+                accounts={accounts}
+                busy={accountSwitch.busy}
+                onSelect={({ id }) => void accountSwitch.switchTo(id, `/oauth/authorize?${new URLSearchParams(fields)}`)}
+              />
+            ) : null}
+            <Button asChild variant="outline" className="w-full">
+              <a href={addAccountUrl}><UserPlus className="size-4" aria-hidden />{t('accounts.useAnother')}</a>
+            </Button>
+          </section>
+        ) : null}
+        {allowed ? <section aria-labelledby="requested-access">
           <h2 id="requested-access" className="text-base font-semibold">{zh ? '此应用请求以下访问权限' : 'This application requests access to'}</h2>
           <ul className="mt-2 divide-y divide-border">
             {fields.scope.split(/\s+/).filter(Boolean).map((scope) => (
@@ -55,7 +89,7 @@ export function ConsentView({ applicationName, logoUri, account, redirectUri, fi
               </li>
             ))}
           </ul>
-        </section>
+        </section> : null}
         <div className="space-y-2 text-sm">
           <p>{zh ? '授权后返回：' : 'Continue to: '}<strong className="break-all font-semibold">{destination}</strong></p>
           <details>
@@ -70,7 +104,8 @@ export function ConsentView({ applicationName, logoUri, account, redirectUri, fi
         </div>
         <form method="post" action="/api/oauth/consent" className="flex flex-col gap-3 sm:flex-row-reverse">
           {Object.entries(fields).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
-          <Button type="submit" name="action" value="approve" className="sm:flex-1">{zh ? '同意并继续' : 'Allow and continue'}</Button>
+          <input type="hidden" name="account" value={account.id} />
+          {allowed ? <Button type="submit" name="action" value="approve" className="sm:flex-1">{zh ? '同意并继续' : 'Allow and continue'}</Button> : null}
           <Button type="submit" name="action" value="deny" variant="outline" className="sm:flex-1">{zh ? '取消登录' : 'Cancel sign-in'}</Button>
         </form>
       </div>

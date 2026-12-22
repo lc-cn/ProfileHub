@@ -56,9 +56,6 @@ function safeConsoleCallbackPath(req: NextRequest, raw: string | null): string {
 const withAuth = auth((req) => {
   const { pathname } = req.nextUrl
 
-  if (pathname.startsWith('/api/auth')) {
-    return NextResponse.next()
-  }
   if (pathname.startsWith('/.well-known') || pathname === '/api/health' || pathname === '/api/cron/logout-notices') {
     return NextResponse.next()
   }
@@ -93,8 +90,9 @@ const withAuth = auth((req) => {
     return NextResponse.redirect(url)
   }
 
-  // 下游要求重新登录时，已登录的用户也要看到登录页
-  if (token?.user && isLogin && req.nextUrl.searchParams.get('reauth') !== '1') {
+  // 下游要求重新登录，或要再登录一个账号时，已登录的用户也要看到登录页
+  const wantsForm = ['reauth', 'add'].some((key) => req.nextUrl.searchParams.get(key) === '1')
+  if (token?.user && isLogin && !wantsForm) {
     const rawCb = req.nextUrl.searchParams.get('callbackUrl')
     const path = safeConsoleCallbackPath(req, rawCb)
     return NextResponse.redirect(new URL(path, req.nextUrl.origin))
@@ -145,6 +143,8 @@ const withAuth = auth((req) => {
 type AuthHandler = Awaited<typeof withAuth>
 
 export async function proxy(request: NextRequest, context: Parameters<AuthHandler>[1]) {
+  // withAuth 会在响应里续写原来的会话 Cookie；登录、切换和退出接口自己写会话，不能再被旧会话覆盖
+  if (request.nextUrl.pathname.startsWith('/api/auth/')) return NextResponse.next()
   const handle = await withAuth
   return handle(request, context)
 }

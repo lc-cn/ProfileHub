@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { listBrowserAccounts } from '@/lib/browser-accounts'
 import { getServerAuthSession } from '@/lib/session'
 import { verifyLogoutTicket } from '@/lib/oauth2/logout-ticket'
 
@@ -12,7 +13,13 @@ export async function GET(req: NextRequest) {
   const raw = req.nextUrl.searchParams.get('ticket') || ''
   const ticket = await verifyLogoutTicket(raw).catch(() => null)
   if (!ticket) return seeOther(confirm)
-  if ((await getServerAuthSession())?.user) {
+  const currentId = (await getServerAuthSession())?.user?.id
+  const { subject } = ticket
+  // 知道该退出哪个账号时，只看那个账号；其他账号可以保持登录
+  const signedIn = subject
+    ? currentId === subject || (await listBrowserAccounts(req.headers)).some((a) => a.id === subject)
+    : !!currentId
+  if (signedIn) {
     confirm.searchParams.set('ticket', raw)
     return seeOther(confirm)
   }
