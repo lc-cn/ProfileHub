@@ -7,7 +7,7 @@ import { clientIpFromHeaders } from '@/lib/client-ip'
 import { failureLimitExceeded, mailLimits, passwordFailureLimits, recordFailure, reserveRequest } from '@/lib/failure-limit'
 import { MailSendError, mailConfigured, sendMail } from '@/lib/mailer'
 import { verifyLoginPassword } from '@/lib/password'
-import { getUserMfaRow, hashRecoveryToken, insertMfaRecoveryToken, insertSecurityAudit, newRecoveryPlainToken } from '@/lib/security-data-access'
+import { getUserMfaRow, hashRecoveryToken, insertMfaRecoveryToken, insertSecurityAudit, mfaRecoveryWindow, newRecoveryPlainToken } from '@/lib/security-data-access'
 
 /** 日志中的链接等同于凭据：生产环境须显式设为 1 才输出 */
 function recoveryLogEnabled(): boolean {
@@ -32,15 +32,15 @@ export async function POST(req: NextRequest) {
     }
 
     const session = await auth()
-    let userId: string
+    let user: Awaited<ReturnType<typeof getUserByIdGlobal>>
     let wait = false
 
     const byPassword = typeof body.password === 'string' && body.password !== ''
     if (!byPassword && session?.mfaPending && session.user?.id) {
-      if ((await getUserByIdGlobal(session.user.id))?.password?.trim()) {
+      user = await getUserByIdGlobal(session.user.id)
+      if (user?.password?.trim()) {
         return NextResponse.json({ error: '请提供邮箱与密码', code: 'password_required' }, { status: 403 })
       }
-      userId = session.user.id
       wait = true
     } else {
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
@@ -52,18 +52,16 @@ export async function POST(req: NextRequest) {
       if ((await failureLimitExceeded(limits)) != null) {
         return NextResponse.json({ error: '尝试次数过多，请稍后再试' }, { status: 429 })
       }
-      const user = await findUserByEmail(email)
+      user = await findUserByEmail(email)
       const passwordOk = verifyLoginPassword(user?.password, password)
       if (!user?.password || !user.status || !passwordOk) {
         await recordFailure(limits)
         return NextResponse.json({ error: '凭证无效' }, { status: 400 })
       }
-      userId = user.id
     }
-
-    const user = await getUserByIdGlobal(userId)
     if (!user) return NextResponse.json({ error: '用户不存在' }, { status: 404 })
 
+    const userId = user.id
     const mfa = await getUserMfaRow(userId)
     if (!mfa?.mfaEnabled) {
       return NextResponse.json({ error: '未开启 MFA' }, { status: 400 })
@@ -79,12 +77,12 @@ export async function POST(req: NextRequest) {
 
     const plain = newRecoveryPlainToken()
     const tokenHash = hashRecoveryToken(plain)
-    const { from, until } = await insertMfaRecoveryToken(userId, tokenHash, wait)
-    await insertSecurityAudit(userId, 'recovery_requested', null)
+    const { from, until } = await mfaRecoveryWindow(userId, wait)
 
     const link = `${getAppBaseUrl()}/recover/mfa?token=${encodeURIComponent(plain)}`
     if (canMail) {
-      const utc = (date: Date) => `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`
+      // 链接在邮件发出后才登记，会晚几秒，因此时间多留一分钟
+      const utc = (date: Date) => `${new Date(date.getTime() + 60_000).toISOString().slice(0, 16).replace('T', ' ')} UTC`
       await sendMail(user.email, '重置两步验证 / Reset two-step verification', [
         '打开下面的链接并确认，会关闭两步验证、移除 Passkey，并退出所有设备。',
         'Open this link and confirm to turn off two-step verification, remove your passkeys, and sign out everywhere.',
@@ -92,7 +90,7 @@ export async function POST(req: NextRequest) {
           ? [
               `为了保护账号，链接在 ${utc(from)} 之后才能使用，到 ${utc(until)} 为止。`,
               `To protect your account, the link works only from ${utc(from)} until ${utc(until)}.`,
-              '在此之前用两步验证重新登录一次，就会取消这次申请。 Signing in again with two-step verification before then cancels this request.',
+              '不想继续时，登录 ProfileHub 后点页面顶部的“取消申请”。 To stop this, sign in to ProfileHub and choose “Cancel request” at the top of the page.',
             ]
           : ['1 小时内有效。 The link works for 1 hour.']),
         link,
@@ -101,6 +99,10 @@ export async function POST(req: NextRequest) {
     } else {
       console.info('[mfa-recovery]', user.email, link)
     }
+    if (!(await insertMfaRecoveryToken(user, tokenHash, wait))) {
+      return NextResponse.json({ error: '账号信息刚刚有变化，请重新申请' }, { status: 409 })
+    }
+    await insertSecurityAudit(userId, 'recovery_requested', null)
 
     return NextResponse.json({ ok: true, ...(wait && { availableAt: from.toISOString() }) })
   } catch (e) {

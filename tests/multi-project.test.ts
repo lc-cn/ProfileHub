@@ -198,6 +198,24 @@ test('a project permission that reuses a console code grants nothing in the cons
   assert.deepEqual([owner.permissions, owner.roles, owner.role_codes], [[], [], []])
 })
 
+test('a password set by an administrator resets email verification, other edits and own changes do not', async () => {
+  const p = await createProject('verified')
+  await q(`INSERT INTO "UserTenant" ("userId","tenantId","tenantRole") VALUES ('bob',?,'member')`, [p.tenantId])
+  await q(`UPDATE "User" SET "emailVerified" = '2026-01-01', "managedByTenantId" = ? WHERE id = 'bob'`, [p.tenantId])
+  const verified = async () => (await (await readUserinfo((await login(p, 'bob')).access_token)).json()).email_verified
+  const edit = async (extra: object) => {
+    as('alice', p.tenantId)
+    const res = await user.PUT(json('PUT', { name: 'bob', email: 'bob@example.test', status: true, roleIds: [], ...extra }), ctx('bob'))
+    assert.equal(res.status, 200)
+  }
+  await edit({ name: 'Bobby' })
+  assert.equal(await verified(), true)
+  await data.changeUserPassword('bob', 'chosen-by-bob')
+  assert.equal(await verified(), true)
+  await edit({ password: 'set-by-admin' })
+  assert.equal(await verified(), false)
+})
+
 test('the console application cannot be renamed away, deleted or impersonated', async () => {
   const p = await createProject('reserved')
   const app = (await one(`SELECT "id" FROM "Application" WHERE "tenantId" = ? AND "code" = 'rbac-admin'`, [p.tenantId]))!

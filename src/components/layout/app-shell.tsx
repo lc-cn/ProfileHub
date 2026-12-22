@@ -7,6 +7,7 @@ import { Sidebar } from '@/components/layout/sidebar'
 import { SidebarNav } from '@/components/layout/sidebar-nav'
 import { AppNavbar } from '@/components/layout/app-navbar'
 import { MfaEncouragementBanner } from '@/components/layout/mfa-encouragement-banner'
+import { MfaRecoveryBanner } from '@/components/layout/mfa-recovery-banner'
 import { sectionForPath } from '@/components/layout/nav-config'
 import { DialogOverlay } from '@/components/ui/dialog'
 import { useSidebarCollapsed } from '@/hooks/use-sidebar-collapsed'
@@ -47,6 +48,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="relative min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain scroll-pb-36 scroll-pt-20 [scrollbar-gutter:stable]">
         <AppNavbar onOpenMobileNav={() => setNavOpenAt(pathname)} />
         <main id="main-content" tabIndex={-1} data-tone={sectionForPath(pathname).tone} className="min-w-0 outline-none">
+          <MfaRecoveryBanner />
           <MfaEncouragementBanner />
           {children}
         </main>

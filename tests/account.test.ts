@@ -20,6 +20,7 @@ let session: TestSession = null
 let mails: { to: string; subject: string; text: string }[] = []
 let mailOn = true
 let mailFails = false
+let duringMail: (() => Promise<unknown>) | null = null
 let afterTasks: (() => Promise<unknown>)[] = []
 class MailSendError extends Error {}
 mock.module('../src/lib/run-after.ts', { namedExports: { runAfter: (task: () => Promise<unknown>) => { afterTasks.push(task) } } })
@@ -29,6 +30,7 @@ mock.module('../src/lib/mailer.ts', { namedExports: {
   mailConfigured: () => mailOn,
   sendMail: async (to: string, subject: string, lines: string[]) => {
     if (mailFails) throw new MailSendError()
+    await duringMail?.()
     mails.push({ to, subject, text: lines.join('\n') })
   },
 } })
@@ -48,6 +50,7 @@ const loginOptions = await import('../src/app/api/auth/passkey/login-options/rou
 const loginVerify = await import('../src/app/api/auth/passkey/login-verify/route.ts')
 const recoveryRequest = await import('../src/app/api/auth/mfa/recovery/request/route.ts')
 const recoveryConfirm = await import('../src/app/api/auth/mfa/recovery/confirm/route.ts')
+const recoveryPending = await import('../src/app/api/security/mfa/recovery/route.ts')
 const resetStart = await import('../src/app/api/auth/password-reset/start/route.ts')
 const resetComplete = await import('../src/app/api/auth/password-reset/complete/route.ts')
 const totpPrepare = await import('../src/app/api/security/mfa/totp/prepare/route.ts')
@@ -100,6 +103,7 @@ beforeEach(async () => {
   afterTasks = []
   mailOn = true
   mailFails = false
+  duringMail = null
   Object.assign(process.env, { GITHUB_CLIENT_ID: 'gh-client', GITHUB_CLIENT_SECRET: 'gh-secret' })
   delete process.env.REGISTRATION_OPEN
   delete process.env.ALLOW_SELF_SERVICE_TENANT_CREATE
@@ -553,6 +557,53 @@ test('two-step recovery without a password waits, and passing two-step verificat
   await age(73)
   assert.equal(await confirm(third.token), 200)
   assert.equal(await security.getUserMfaRow('bob'), null)
+})
+
+test('the signed-in owner sees and cancels a pending recovery, and unsent mail starts no waiting period', async () => {
+  await security.upsertUserMfaRow('bob', { mfaEnabled: true })
+  const pending = async () => (await (await recoveryPending.GET()).json()).pending
+  as('bob', { mfaPending: true })
+  mailFails = true
+  assert.equal((await recoveryRequest.POST(req('POST'))).status, 500)
+  assert.equal((await q('SELECT 1 FROM "MfaRecoveryToken"')).rows.length, 0)
+  mailFails = false
+  const { availableAt } = await (await recoveryRequest.POST(req('POST'))).json()
+  assert.equal((await recoveryPending.GET()).status, 403, '还没通过两步验证时不能查看或取消')
+  assert.equal((await recoveryPending.DELETE(req('DELETE'))).status, 403)
+
+  // 再次申请但邮件没有发出：原来的链接和计时不变
+  mailFails = true
+  const before = (await q('SELECT "tokenHash" FROM "MfaRecoveryToken"')).rows[0].tokenHash
+  assert.equal((await recoveryRequest.POST(req('POST'))).status, 500)
+  assert.equal((await q('SELECT "tokenHash" FROM "MfaRecoveryToken"')).rows[0].tokenHash, before)
+
+  as('alice')
+  assert.equal(await pending(), null)
+  assert.equal((await recoveryPending.DELETE(req('DELETE'))).status, 200)
+  as('bob')
+  assert.ok(Math.abs(Date.parse((await pending()).availableAt) - Date.parse(availableAt)) < 5000)
+  assert.equal((await recoveryPending.DELETE(req('DELETE', {}, ''))).status, 400)
+  assert.equal((await recoveryPending.DELETE(req('DELETE'))).status, 200)
+  assert.equal(await pending(), null)
+  assert.equal((await recoveryConfirm.POST(req('POST', { token: linkToken(mails[0]) }))).status, 400)
+})
+
+test('a recovery link is not registered when the account changes while the mail is being sent', async () => {
+  for (const id of ['alice', 'bob']) await security.upsertUserMfaRow(id, { mfaEnabled: true })
+  const attempt = async (id: string, body: object, change: () => Promise<unknown>) => {
+    mails = []
+    duringMail = change
+    as(id, { mfaPending: true })
+    assert.equal((await recoveryRequest.POST(req('POST', body))).status, 409)
+    duringMail = null
+    assert.equal((await recoveryConfirm.POST(req('POST', { token: linkToken(mails[0]) }))).status, 400)
+    assert.equal((await security.getUserMfaRow(id))?.mfaEnabled, true)
+  }
+  const byPassword = { email: 'alice@example.test', password: 'alice-password' }
+  await attempt('alice', byPassword, () => q(`UPDATE "User" SET "email" = 'moved@example.test' WHERE id = 'alice'`))
+  await q(`UPDATE "User" SET "email" = 'alice@example.test' WHERE id = 'alice'`)
+  await attempt('alice', byPassword, () => data.changeUserPassword('alice', 'brand-new-password'))
+  await attempt('bob', {}, () => data.changeUserPassword('bob', 'first-password'))
 })
 
 test('two-step recovery never removes the only way to sign in', async () => {
