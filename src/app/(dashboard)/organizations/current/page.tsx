@@ -1,4 +1,4 @@
-import { OrganizationCollaboration } from '@/components/organizations/organization-collaboration'
+import { OwnerTransfer } from '@/components/organizations/owner-transfer'
 import { featureInvitesEnabled, featureOwnerTransferEnabled } from '@/lib/wave3-env'
 import { sessionHasTenantRead } from '@/lib/tenant-dashboard-nav-permissions'
 import { PermissionCodes } from '@/lib/permission-codes'
@@ -23,12 +23,19 @@ export default async function CurrentOrganizationPage() {
   if (!summary) {
     notFound()
   }
-  return <CurrentOrganizationView name={summary.name} slug={summary.slug} lifecycle={summary.lifecycle} currentUserId={session.user.id}>
-    <OrganizationCollaboration key={tid} tenantId={tid} userId={session.user.id}
-      invites={featureInvitesEnabled()} transfers={featureOwnerTransferEnabled()}
-      owner={session.tenantRole === 'owner'}
-      canReadInvites={sessionHasTenantRead(session, PermissionCodes.USER_READ)}
-      canInvite={(session.tenantRole === 'owner' || session.tenantRole === 'admin') && sessionHasTenantRead(session, PermissionCodes.USER_CREATE)}
-    />
-  </CurrentOrganizationView>
+  return (
+    <CurrentOrganizationView
+      name={summary.name}
+      slug={summary.slug}
+      lifecycle={summary.lifecycle}
+      currentUserId={session.user.id}
+      // 有成员管理权限的人在“成员”页查看，这里不重复列出
+      showMembers={!sessionHasTenantRead(session, PermissionCodes.USER_READ)}
+      invites={featureInvitesEnabled()}
+    >
+      {featureOwnerTransferEnabled() ? (
+        <OwnerTransfer key={tid} tenantId={tid} organizationName={summary.name} userId={session.user.id} owner={session.tenantRole === 'owner'} />
+      ) : null}
+    </CurrentOrganizationView>
+  )
 }

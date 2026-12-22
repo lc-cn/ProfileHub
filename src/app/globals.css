@@ -131,7 +131,7 @@
   }
 
   .app-page-header-actions {
-    @apply flex w-full min-w-0 shrink-0 flex-col gap-2 sm:w-auto sm:flex-row sm:items-center;
+    @apply flex w-full min-w-0 shrink-0 flex-wrap gap-2 *:flex-1 sm:w-auto sm:items-center sm:*:flex-none;
   }
 
   .app-page-title {
@@ -224,6 +224,10 @@
     @apply transition-colors hover:bg-muted;
   }
 
+  .app-table tbody tr[data-selected] {
+    @apply bg-jade-soft;
+  }
+
   .app-table tbody tr:last-child td {
     @apply border-b-0;
   }
@@ -239,7 +243,7 @@
     }
 
     .app-table tbody tr {
-      @apply mb-3 block rounded-xl border border-border bg-card px-4 py-3 last:mb-0 hover:bg-card;
+      @apply relative mb-3 block rounded-xl border border-border bg-card px-4 py-3 last:mb-0 hover:bg-card;
     }
 
     .app-table td {
@@ -256,10 +260,20 @@
       @apply justify-start pb-2 text-left text-base;
     }
 
+    /* 勾选框放在卡片右上角，标题给它让出位置 */
+    .app-table td[data-role='select'] {
+      @apply absolute right-4 top-4 p-0;
+    }
+
+    .app-table[data-selectable='true'] td[data-role='title'] {
+      @apply pr-10;
+    }
+
     .app-table td[data-role='actions'] {
       @apply mt-2 justify-end border-t border-border pb-0 pt-3;
     }
 
+    .app-table td[data-role='select']::before,
     .app-table td[data-role='title']::before,
     .app-table td[data-role='actions']::before {
       content: none;

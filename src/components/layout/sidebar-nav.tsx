@@ -23,8 +23,8 @@ type SidebarNavProps = {
 }
 
 const groups = [
-  { label: 'experience.groupOrg', paths: ['/', '/organizations/current', '/users'] },
-  { label: 'experience.groupApps', paths: ['/applications', '/features', '/permissions', '/roles'] },
+  { label: 'experience.groupOrg', paths: ['/', '/users', '/organizations/current'] },
+  { label: 'experience.groupApps', paths: ['/applications', '/roles', '/role-changes'] },
   { label: 'experience.groupAccount', paths: ['/profile'] },
   { label: 'experience.groupPlatform', paths: ['/platform', '/system-config'] },
 ]
@@ -68,7 +68,7 @@ export function SidebarNav({ onLinkClick, onClose, collapsed = false, onToggleCo
             <ul className="space-y-0.5">
               {group.items.map((item) => {
                 const { icon: Icon, tone } = sectionForPath(item.href)
-                const isActive = pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href))
+                const isActive = pathname === item.href || (item.href !== '/' && pathname.startsWith(`${item.href}/`))
                 const label = t(item.labelKey)
                 return (
                   <li key={item.href}>

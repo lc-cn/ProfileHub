@@ -1,6 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react'
+import Link from 'next/link'
 import { PageHeader, PageShell } from '@/components/layout/page-shell'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
@@ -13,6 +14,8 @@ type Props = {
   slug: string
   lifecycle: TenantLifecycleDisplay
   currentUserId: string
+  showMembers: boolean
+  invites: boolean
   children?: ReactNode
 }
 
@@ -27,12 +30,14 @@ export function CurrentOrganizationView({
   slug,
   lifecycle,
   currentUserId,
+  showMembers,
+  invites,
   children,
 }: Props) {
   const { t } = useI18n()
 
   return (
-    <PageShell>
+    <PageShell mainVariant={showMembers ? 'wide' : 'narrow'}>
       <PageHeader title={t('organizationsCurrent.title')} description={t('organizationsCurrent.subtitle')} />
       <Card>
         <CardContent className="pt-5 sm:pt-6">
@@ -56,8 +61,14 @@ export function CurrentOrganizationView({
           </dl>
         </CardContent>
       </Card>
-      <CurrentOrganizationMembersSection currentUserId={currentUserId} />
+      {showMembers ? <CurrentOrganizationMembersSection currentUserId={currentUserId} /> : null}
       {children}
+      {invites ? (
+        <p className="text-sm text-muted-foreground">
+          {t('console.haveInvite')}{' '}
+          <Link href="/invitations" className="font-medium text-primary underline underline-offset-4">{t('console.acceptInvite')}</Link>
+        </p>
+      ) : null}
     </PageShell>
   )
 }
