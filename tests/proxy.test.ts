@@ -33,6 +33,7 @@ test('account security works without an organization, organization data does not
 test('the sign-in page is reachable again only when a fresh sign-in is requested', async () => {
   assert.equal((await visit('/login?callbackUrl=/profile', member))?.pathname, '/profile')
   assert.equal(await visit('/login?reauth=1&callbackUrl=/profile', member), null)
+  assert.equal(await visit('/login?add=1', member), null)
   assert.equal(await visit('/recover/mfa?token=x', null), null)
   const login = (await visit('/oauth/authorize?client_id=c&prompt=login', null))!
   const callback = new URL(login.searchParams.get('callbackUrl')!, login)

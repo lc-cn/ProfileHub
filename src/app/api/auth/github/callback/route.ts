@@ -34,6 +34,7 @@ function fail(flow: GithubFlow | null, error: string): NextResponse {
     error,
     ...(flow ? { callbackUrl: flow.callbackUrl } : {}),
     ...(flow?.reauth ? { reauth: '1' } : {}),
+    ...(flow?.add ? { add: '1' } : {}),
   })
 }
 

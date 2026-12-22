@@ -1,10 +1,11 @@
 'use client'
 
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import { Menu, User, LogOut, CircleUser, Building2, Check, ChevronsUpDown, Landmark, Plus } from 'lucide-react'
+import { usePathname, useRouter } from 'next/navigation'
+import { Menu, User, LogOut, CircleUser, Building2, Check, ChevronsUpDown, Landmark, Plus, UserPlus } from 'lucide-react'
 import { useSession, signOut } from 'next-auth/react'
 import { useEffect, useId, useMemo, useState } from 'react'
+import { AccountAvatar, AccountText } from '@/components/accounts/account-list'
 import { Preferences } from '@/components/layout/preferences'
 import { Button } from '@/components/ui/button'
 import {
@@ -16,9 +17,12 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { requestJson } from '@/lib/request-json'
 import { cn } from '@/lib/utils'
 import { useI18n } from '@/i18n/context'
+import { useAccounts } from '@/hooks/use-accounts'
 import { useToast } from '@/hooks/use-toast'
+import type { BrowserAccount } from '@/lib/browser-accounts'
 import { SIDEBAR_NAV_ACCESS, sidebarTenantLinkVisible } from '@/lib/tenant-dashboard-nav-permissions'
 
 type AppNavbarProps = {
@@ -27,6 +31,7 @@ type AppNavbarProps = {
 
 export function AppNavbar({ onOpenMobileNav }: AppNavbarProps) {
   const router = useRouter()
+  const pathname = usePathname()
   const { t } = useI18n()
   const { toast } = useToast()
   const { data: session, status, update } = useSession()
@@ -51,6 +56,29 @@ export function AppNavbar({ onOpenMobileNav }: AppNavbarProps) {
       cancelled = true
     }
   }, [status, session?.currentTenantId])
+
+  const userId = session?.user?.id
+  const [otherAccounts, setOtherAccounts] = useState<BrowserAccount[]>([])
+  const accountSwitch = useAccounts()
+  useEffect(() => {
+    if (!userId) return
+    let cancelled = false
+    requestJson<{ accounts: BrowserAccount[] }>('/api/auth/accounts')
+      .then(({ accounts }) => {
+        if (!cancelled) setOtherAccounts(accounts.filter((a) => a.id !== userId))
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [userId])
+
+  // “我的账号”和邀请页与组织无关，换账号后留在原页；其他页面新账号未必能打开，回到首页
+  const stay = pathname === '/profile' || pathname === '/invitations'
+  async function report(result: Promise<string | null>) {
+    const message = await result
+    if (message) toast({ title: message, variant: 'destructive' })
+  }
 
   const currentTenant = tenants.find((x) => x.id === session?.currentTenantId)
   const tenantLabel = currentTenant?.name ?? session?.currentTenantId ?? '—'
@@ -219,7 +247,7 @@ export function AppNavbar({ onOpenMobileNav }: AppNavbarProps) {
                       {session.user.name ? <span className="text-sm font-semibold" aria-hidden>{Array.from(session.user.name)[0]}</span> : <User className="size-4" aria-hidden />}
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-60">
+                  <DropdownMenuContent align="end" className="w-72 max-w-[calc(100vw-1rem)]">
                     <DropdownMenuLabel className="font-normal">
                       <div className="flex flex-col space-y-1">
                         {session.user.name ? (
@@ -243,13 +271,46 @@ export function AppNavbar({ onOpenMobileNav }: AppNavbarProps) {
                     <div className="px-2.5 py-2 sm:hidden">
                       <Preferences />
                     </div>
+                    <DropdownMenuSeparator />
+                    {otherAccounts.length > 0 ? (
+                      <div role="group" aria-label={t('accounts.switchTo')} className="max-h-[min(40vh,240px)] overflow-y-auto">
+                        <p className="px-2.5 pb-1 pt-1.5 text-xs font-semibold text-muted-foreground" aria-hidden>{t('accounts.switchTo')}</p>
+                        {otherAccounts.map((account) => (
+                          <DropdownMenuItem
+                            key={account.id}
+                            className="cursor-pointer gap-2.5"
+                            disabled={accountSwitch.busy !== null}
+                            onSelect={() => void report(accountSwitch.switchTo(account.id, stay ? pathname : '/'))}
+                          >
+                            <AccountAvatar name={account.name || account.email} className="size-8" />
+                            <AccountText name={account.name} email={account.email} />
+                          </DropdownMenuItem>
+                        ))}
+                      </div>
+                    ) : null}
+                    <DropdownMenuItem asChild className="cursor-pointer gap-2">
+                      <a href={`/login?add=1${stay ? `&callbackUrl=${encodeURIComponent(pathname)}` : ''}`}>
+                        <UserPlus className="h-4 w-4" />
+                        {t('accounts.add')}
+                      </a>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
                     <DropdownMenuItem
                       className="cursor-pointer gap-2 text-danger"
                       onSelect={() => signOut({ callbackUrl: '/login' })}
                     >
                       <LogOut className="h-4 w-4" />
-                      {t('common.signOut')}
+                      {t(otherAccounts.length > 0 ? 'accounts.signOutCurrent' : 'common.signOut')}
                     </DropdownMenuItem>
+                    {otherAccounts.length > 0 ? (
+                      <DropdownMenuItem
+                        className="cursor-pointer gap-2 text-danger"
+                        onSelect={() => void report(accountSwitch.signOutAll())}
+                      >
+                        <LogOut className="h-4 w-4" />
+                        {t('accounts.signOutAll')}
+                      </DropdownMenuItem>
+                    ) : null}
                   </DropdownMenuContent>
                 </DropdownMenu>
               </>

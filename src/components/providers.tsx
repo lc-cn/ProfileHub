@@ -4,6 +4,7 @@ import { ThemeProvider } from 'next-themes'
 import type { ReactNode } from 'react'
 import { SessionProvider } from 'next-auth/react'
 import { I18nProvider } from '@/i18n/context'
+import { AccountChangedNotice } from '@/components/accounts/account-changed-notice'
 import { THEME_STORAGE_KEY } from '@/lib/theme-preference'
 
 export function Providers({ children }: { children: ReactNode }) {
@@ -16,7 +17,10 @@ export function Providers({ children }: { children: ReactNode }) {
         storageKey={THEME_STORAGE_KEY}
         disableTransitionOnChange
       >
-        <I18nProvider>{children}</I18nProvider>
+        <I18nProvider>
+          {children}
+          <AccountChangedNotice />
+        </I18nProvider>
       </ThemeProvider>
     </SessionProvider>
   )

@@ -151,7 +151,7 @@ test('wrong client cannot consume or revoke refresh tokens; authenticated owner 
 
 test('consent enforces Origin and redirects with GET semantics and issuer', async () => {
   const form = { client_id: 'client', redirect_uri: redirectUri, response_type: 'code', scope,
-    state: 'state', nonce: 'nonce', code_challenge: challenge, code_challenge_method: 'S256', action: 'approve' }
+    state: 'state', nonce: 'nonce', code_challenge: challenge, code_challenge_method: 'S256', action: 'approve', account: 'user' }
   assert.equal((await consent(request('/api/oauth/consent', form))).status, 403)
   assert.equal((await consent(request('/api/oauth/consent', form, { origin: 'https://evil.test' }))).status, 403)
   const approved = await consent(request('/api/oauth/consent', form, { origin: issuer }))
@@ -369,7 +369,7 @@ test('l2cl Better Auth: discovery, PKCE callback, session, refresh and RP logout
     assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256')
     assert.ok(authorization.searchParams.get('nonce'))
     const form = Object.fromEntries(authorization.searchParams)
-    const approval = await consent(request('/api/oauth/consent', { ...form, action: 'approve' }, { origin: issuer }))
+    const approval = await consent(request('/api/oauth/consent', { ...form, action: 'approve', account: 'user' }, { origin: issuer }))
     assert.equal(approval.status, 303)
     const callbackURL = new URL(approval.headers.get('location')!)
     const callback = await call(callbackURL.pathname.replace('/api/auth', '') + callbackURL.search)

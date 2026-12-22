@@ -26,6 +26,16 @@
 
 仅通过 **Auth.js JWT / session** 传递 `currentTenantId`（及 `tenantRole`、`isPlatformAdmin`、`tenantPermissionCodes`）；**不**用 Cookie 双写。客户端通过 `update({ currentTenantId })` 切换租户，服务端在 `jwt` 回调中校验 `UserTenant` 成员关系，并 **重新解析** 该租户下生效的 `Permission.code` 写入 token，避免跨租户串用（Issue #10）。当 `currentTenantId` 为 `null`（平台只读 / 未选租户），`tenantRole` 与 `tenantPermissionCodes` **同时** 为 `null`。
 
+## 当前账号与已登录账号
+
+同一浏览器可以登录多个账号，最多 8 个。**当前账号**是 Auth.js 会话 Cookie，所有页面和接口只认它；**已登录账号**另存在加密的 `profilehub.accounts` Cookie（`src/lib/browser-accounts.ts`），只用来切换，不含权限。
+
+- 登录另一个账号会保留原来的账号。切换不等于重新登录，`authTime` 沿用该账号自己的。
+- 列出和切换时核对 `status` 与 `credentialVersion`，停用、改密码后的账号不能再切换。
+- 等待两步验证的账号不算已登录。
+- 退出当前账号后不会自动换到其他账号，由用户在登录页选择。
+- 写入会话一律用 `signInOnResponse`，不要直接写会话 Cookie，否则其他账号会丢失。
+
 ## 环境变量
 
 - `ALLOW_SELF_SERVICE_TENANT_CREATE`：为 `0` / `false` / `no` / `off` 时禁止通过 `POST /api/tenants` 自助创建租户；否则允许（默认允许，便于演示）。
