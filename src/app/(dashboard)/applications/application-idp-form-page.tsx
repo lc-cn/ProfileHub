@@ -1,22 +1,27 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
-import Link from 'next/link'
+import { useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
-import { ChevronRight } from 'lucide-react'
+import Link from 'next/link'
+import { ChevronRight, KeyRound } from 'lucide-react'
+import { CopyButton } from '@/components/common/copy-button'
+import { Field, PasswordInput, type ControlProps } from '@/components/common/field'
+import { FormAlert, useFocusFirstInvalid } from '@/components/common/form-dialog'
+import { NativeSelect } from '@/components/common/native-select'
 import { ConnectionDetails } from '@/components/oauth/connection-details'
+import { PageHeader, PageShell } from '@/components/layout/page-shell'
 import { useManagementAccess } from '@/components/tenant/management-access'
-import { PermissionCodes } from '@/lib/permission-codes'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardFooter } from '@/components/ui/card'
-import { Label } from '@/components/ui/label'
+import { CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { useErrorText } from '@/hooks/use-error-text'
 import { useToast } from '@/hooks/use-toast'
 import { useI18n } from '@/i18n/context'
-import { PageShell } from '@/components/layout/page-shell'
-import { cn } from '@/lib/utils'
+import { PermissionCodes } from '@/lib/permission-codes'
+import { requestJson } from '@/lib/request-json'
 import {
   defaultFormState,
   formStateFromDto,
@@ -25,105 +30,97 @@ import {
   type OAuth2ClientFormState,
 } from './oauth-idp-types'
 
-const SECRET_FLASH_KEY = 'oauth2_client_secret_flash'
+type FormKey = keyof OAuth2ClientFormState
+type KeysOf<Value> = { [K in FormKey]: OAuth2ClientFormState[K] extends Value ? K : never }[FormKey]
+type Errors = Partial<Record<FormKey, string>>
 
-const SECTION_IDS = {
-  basic: 'idp-sec-basic',
-  branding: 'idp-sec-branding',
-  callbacks: 'idp-sec-callbacks',
-  security: 'idp-sec-security',
+const ttlRanges = {
+  accessTokenTtlSeconds: [300, 86400],
+  refreshTokenTtlDays: [1, 365],
+  authorizationCodeTtlMinutes: [1, 60],
 } as const
 
-function scrollToSection(id: string) {
-  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-}
-
-function Section({
-  id,
-  title,
-  children,
-}: {
-  id: string
-  title: string
-  children: React.ReactNode
-}) {
+function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section id={id} className="scroll-mt-28 space-y-6 border-b border-border/70 pb-10 last:border-b-0 last:pb-0">
-      <h2 className="text-lg font-semibold tracking-tight text-foreground">{title}</h2>
-      <div className="space-y-6">{children}</div>
+    <section id={id} aria-labelledby={`${id}-title`} className="soft-card min-w-0 scroll-mt-24">
+      <CardHeader><CardTitle id={`${id}-title`}>{title}</CardTitle></CardHeader>
+      <CardContent className="app-form-stack">{children}</CardContent>
     </section>
   )
 }
 
-function FieldHint({ text }: { text: string }) {
-  return <p className="text-xs leading-relaxed text-muted-foreground">{text}</p>
-}
-
-function RequiredFieldLabel({ htmlFor, children }: { htmlFor?: string; children: React.ReactNode }) {
+function CheckboxRow({ id, label, hint, checked, disabled, onChange }: {
+  id: string
+  label: string
+  hint?: string
+  checked: boolean
+  disabled?: boolean
+  onChange?: (checked: boolean) => void
+}) {
   return (
-    <Label htmlFor={htmlFor} className="text-sm font-semibold text-foreground">
-      {children}
-      <span className="ml-0.5 font-semibold text-red-600 dark:text-red-400" aria-hidden>
-        *
-      </span>
-    </Label>
+    <div className="flex items-start gap-3 py-1.5">
+      <Checkbox
+        id={id}
+        className="mt-0.5"
+        checked={checked}
+        disabled={disabled}
+        aria-describedby={hint ? `${id}-hint` : undefined}
+        onCheckedChange={(value) => onChange?.(value === true)}
+      />
+      <div className="min-w-0 space-y-0.5">
+        <Label htmlFor={id} className="font-normal leading-[1.375rem]">{label}</Label>
+        {hint ? <p id={`${id}-hint`} className="text-[0.8125rem] leading-5 text-muted-foreground">{hint}</p> : null}
+      </div>
+    </div>
   )
 }
 
-export function ApplicationIdpFormPage({
-  applicationId,
-  issuer,
-  applicationName,
-  mode,
-  initialRow,
-}: {
+export function ApplicationIdpFormPage({ applicationId, issuer, applicationName, mode, initialRow }: {
   applicationId: string
   issuer: string
   applicationName: string
   mode: 'create' | 'edit'
   initialRow?: OAuth2ClientDto | null
 }) {
-  const { t } = useI18n()
-  const access = useManagementAccess()
-  const canWrite = access.can(PermissionCodes.OAUTH_CLIENT_WRITE)
+  const { t, locale } = useI18n()
+  const canWrite = useManagementAccess().can(PermissionCodes.OAUTH_CLIENT_WRITE)
   const { toast } = useToast()
+  const errorText = useErrorText()
   const router = useRouter()
   const [form, setForm] = useState<OAuth2ClientFormState>(() =>
-    mode === 'edit' && initialRow
-      ? formStateFromDto(initialRow)
-      : { ...defaultFormState(), name: applicationName }
+    initialRow ? formStateFromDto(initialRow) : { ...defaultFormState(), name: applicationName }
   )
-  const [flashSecret, setFlashSecret] = useState<string | null>(null)
+  const [newSecret, setNewSecret] = useState('')
   const [busy, setBusy] = useState(false)
+  const [errors, setErrors] = useState<Errors>({})
+  const [error, setError] = useState('')
+  const formRef = useFocusFirstInvalid(errors)
+  const errorCount = Object.keys(errors).length
 
-  const navItems = useMemo(
-    () => [
-      { id: SECTION_IDS.basic, label: t('oauth2Clients.sectionBasic') },
-      { id: SECTION_IDS.branding, label: t('oauth2Clients.sectionBranding') },
-      { id: SECTION_IDS.callbacks, label: t('oauth2Clients.sectionCallbacks') },
-      { id: SECTION_IDS.security, label: t('oauth2Clients.sectionSecurity') },
-    ],
-    [t]
-  )
+  const sections = [
+    { id: 'idp-sec-basic', label: t('oauth2Clients.sectionBasic') },
+    { id: 'idp-sec-callbacks', label: t('oauth2Clients.sectionCallbacks') },
+    { id: 'idp-sec-security', label: t('oauth2Clients.sectionSecurity') },
+    { id: 'idp-sec-branding', label: t('oauth2Clients.sectionBranding') },
+  ]
 
-  const pageTitle =
-    mode === 'edit' && initialRow ? initialRow.name : t('applications.idpCreateTitle')
+  function patch(changes: Partial<OAuth2ClientFormState>) {
+    setForm((prev) => ({ ...prev, ...changes }))
+    setErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => !(key in changes))))
+  }
 
-  useEffect(() => {
-    if (mode !== 'edit' || !initialRow?.id) return
-    try {
-      const raw = sessionStorage.getItem(SECRET_FLASH_KEY)
-      if (!raw) return
-      const o = JSON.parse(raw) as { id?: string; secret?: string }
-      if (o.id === initialRow.id && typeof o.secret === 'string' && o.secret) {
-        setFlashSecret(o.secret)
-      }
-    } catch {
-      /* ignore */
-    } finally {
-      sessionStorage.removeItem(SECRET_FLASH_KEY)
+  function validate(): Errors {
+    const found: Errors = {}
+    if (!form.name.trim()) found.name = t('ui.required', { field: t('oauth2Clients.colName') })
+    if (!form.redirectLines.trim()) found.redirectLines = t('ui.required', { field: t('oauth2Clients.redirectUris') })
+    for (const key of ['logoUrl', 'clientUri', 'policyUri', 'tosUri'] as const) {
+      if (form[key].trim() && !/^https?:\/\/[^\s/]+/i.test(form[key].trim())) found[key] = t('ui.invalidUrl')
     }
-  }, [mode, initialRow?.id])
+    for (const [key, [min, max]] of Object.entries(ttlRanges) as [keyof typeof ttlRanges, readonly [number, number]][]) {
+      if (!(form[key] >= min && form[key] <= max)) found[key] = t('ui.numberRange', { min, max })
+    }
+    return found
+  }
 
   const buildPayload = () => {
     const redirectUris = form.redirectLines
@@ -158,511 +155,232 @@ export function ApplicationIdpFormPage({
     }
   }
 
-  const handleSubmit = async () => {
+  async function save(event: React.FormEvent) {
+    event.preventDefault()
     if (!canWrite || busy) return
-    if (form.scopeOffline && !form.grantRefreshToken) {
-      toast({
-        title: t('common.error'),
-        description: t('oauth2Clients.errOfflineNeedsRefresh'),
-        variant: 'destructive',
-      })
-      return
-    }
+    const found = validate()
+    setErrors(found)
+    setError('')
+    if (Object.keys(found).length > 0) return
     setBusy(true)
     try {
-      const base = buildPayload()
-      if (mode === 'edit' && initialRow) {
-        const res = await fetch(`/api/applications/${applicationId}/oauth`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...base,
-            clientSecret: form.clientSecret.trim() || undefined,
-          }),
-        })
-        const data = await res.json()
-        if (!res.ok) throw new Error(data.error || 'fail')
-        toast({ title: t('common.success'), description: t('oauth2Clients.updated') })
-        if (data.clientSecret) {
-          setFlashSecret(String(data.clientSecret))
-          setForm((p) => ({ ...p, clientSecret: '', regenerateSecret: false }))
-        } else {
-          router.refresh()
-        }
-      } else {
-        const res = await fetch(`/api/applications/${applicationId}/oauth`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(base),
-        })
-        const data = await res.json()
-        if (!res.ok) throw new Error(data.error || 'fail')
-        toast({ title: t('common.success'), description: t('oauth2Clients.created') })
-        const secret = data.clientSecret ? String(data.clientSecret) : null
-        if (secret) {
-          sessionStorage.setItem(SECRET_FLASH_KEY, JSON.stringify({ id: applicationId, secret }))
-          router.replace(`/applications/${applicationId}/idp`)
-        } else {
-          router.replace(`/applications/${applicationId}/idp`)
-          router.refresh()
-        }
-      }
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error)
-      toast({ title: t('common.error'), description: message, variant: 'destructive' })
+      const data = await requestJson<{ clientSecret?: string }>(`/api/applications/${applicationId}/oauth`, {
+        method: mode === 'edit' ? 'PUT' : 'POST',
+        body: buildPayload(),
+      })
+      toast({ title: t(mode === 'edit' ? 'oauth2Clients.updated' : 'oauth2Clients.created') })
+      setNewSecret(data.clientSecret ?? '')
+      setForm((prev) => ({ ...prev, clientSecret: '', regenerateSecret: false }))
+      router.refresh()
+    } catch (failure) {
+      setError(errorText(failure))
     } finally {
       setBusy(false)
     }
   }
 
-  const showSecretBanner = Boolean(flashSecret)
-  const logoPreviewUrl = form.logoUrl.trim()
-  const showLogoPreview = /^https:\/\//i.test(logoPreviewUrl)
+  const text = (key: KeysOf<string>, control: ControlProps, props?: React.ComponentProps<typeof Input>) => (
+    <Input {...control} {...props} value={form[key]} onChange={(e) => patch({ [key]: e.target.value })} />
+  )
+  const url = (key: KeysOf<string>, label: string, hint?: string) => (
+    <Field label={label} hint={hint} error={errors[key]}>
+      {(control) => text(key, control, { type: 'url', inputMode: 'url', placeholder: 'https://' })}
+    </Field>
+  )
+  const number = (key: keyof typeof ttlRanges, label: string, hint: string) => (
+    <Field label={label} hint={hint} error={errors[key]}>
+      {(control) => (
+        <Input
+          {...control}
+          type="number"
+          inputMode="numeric"
+          min={ttlRanges[key][0]}
+          max={ttlRanges[key][1]}
+          value={Number.isNaN(form[key]) ? '' : form[key]}
+          onChange={(e) => patch({ [key]: e.target.valueAsNumber })}
+        />
+      )}
+    </Field>
+  )
 
   return (
-    <PageShell mainVariant="narrow" className="max-w-5xl">
-      {initialRow && <ConnectionDetails issuer={issuer} clientId={initialRow.clientId} callbacks={initialRow.redirectUris} />}
-      {!canWrite && <p role="status" className="rounded-lg bg-muted p-3 text-sm">{t('experience.readOnly')}</p>}
-      <div className="flex flex-col gap-6 border-b border-border/80 pb-8 sm:flex-row sm:items-start sm:justify-between sm:pb-10">
-        <div className="min-w-0 space-y-3">
-          <nav
-            className="flex flex-wrap items-center gap-1 text-sm text-muted-foreground"
-            aria-label="Breadcrumb"
-          >
-            <Link href="/applications" className="hover:text-foreground">
-              {t('applications.title')}
-            </Link>
-            <ChevronRight className="h-4 w-4 shrink-0 opacity-50" aria-hidden />
-            <span className="truncate font-medium text-foreground">{applicationName}</span>
-            <ChevronRight className="h-4 w-4 shrink-0 opacity-50" aria-hidden />
-            <span className="font-medium text-foreground">{t('applications.colOidc')}</span>
-          </nav>
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[1.75rem]">
-              {pageTitle}
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-[0.9375rem]">
-              {t('applications.idpSubtitle')}
-            </p>
-          </div>
-        </div>
-        <Button asChild variant="outline" size="sm" className="w-full shrink-0 sm:mt-1 sm:w-auto">
-          <Link href="/applications">{t('applications.idpBackToList')}</Link>
-        </Button>
+    <PageShell className="[&>*]:w-full [&>*]:max-w-5xl">
+      <div className="space-y-4">
+        <nav aria-label={t('ui.breadcrumb')} className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
+          <Link href="/applications" className="shrink-0 rounded hover:text-foreground">{t('applications.title')}</Link>
+          <ChevronRight className="size-4 shrink-0" aria-hidden />
+          <span className="truncate text-foreground" aria-current="page">{applicationName}</span>
+        </nav>
+        <PageHeader title={initialRow?.name ?? t('applications.idpCreateTitle')} description={t('applications.idpSubtitle')} />
       </div>
 
-      <div className="flex flex-col gap-8 lg:flex-row lg:items-start lg:gap-12">
-        <aside className="shrink-0 lg:sticky lg:top-24 lg:w-44">
-          <p className="mb-2 hidden text-[11px] font-semibold uppercase tracking-wider text-muted-foreground lg:block">
-            {t('oauth2Clients.navSections')}
-          </p>
-          <div className="flex flex-wrap gap-2 border-b border-border/60 pb-4 lg:flex-col lg:gap-0.5 lg:border-0 lg:pb-0">
-            {navItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => scrollToSection(item.id)}
-                className={cn(
-                  'rounded-lg px-3 py-2 text-left text-sm text-muted-foreground transition-colors',
-                  'hover:bg-muted/80 hover:text-foreground',
-                  'lg:w-full lg:rounded-md lg:py-1.5'
-                )}
-              >
-                {item.label}
-              </button>
-            ))}
+      {canWrite ? null : <p role="status" className="rounded-xl bg-muted px-4 py-3 text-sm">{t('experience.readOnly')}</p>}
+
+      {newSecret ? (
+        <section role="alert" className="space-y-4 rounded-2xl bg-warning-soft p-4 sm:p-6">
+          <div className="flex items-start gap-3 text-warning">
+            <KeyRound className="mt-0.5 size-5 shrink-0" aria-hidden />
+            <p className="font-medium">{t('oauth2Clients.secretOnce')}</p>
           </div>
-        </aside>
+          <code className="block break-all rounded-lg bg-card p-3 text-sm">{newSecret}</code>
+          <div className="flex flex-wrap gap-2">
+            <CopyButton size="default" value={newSecret} label={t('oauth2Clients.copySecret')} text={t('oauth2Clients.copySecret')} />
+            <Button type="button" onClick={() => setNewSecret('')}>{t('oauth2Clients.savedSecretContinue')}</Button>
+          </div>
+        </section>
+      ) : null}
 
-        <Card className="min-w-0 flex-1 overflow-hidden shadow-sm">
-          <CardContent className="space-y-10 px-5 pb-2 pt-6 sm:px-8 sm:pt-8">
-            {showSecretBanner ? (
-              <div className="rounded-xl border border-amber-500/45 bg-amber-500/[0.12] p-4 text-sm shadow-sm">
-                <p className="font-medium text-foreground">{t('oauth2Clients.secretOnce')}</p>
-                <p className="mt-2 break-all font-mono text-xs leading-relaxed">{flashSecret}</p>
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      if (flashSecret) void navigator.clipboard.writeText(flashSecret)
-                      toast({ title: t('common.success'), description: t('oauth2Clients.copied') })
-                    }}
-                  >
-                    {t('oauth2Clients.copySecret')}
-                  </Button>
-                  <Button type="button" size="sm" onClick={() => setFlashSecret(null)}>
-                    {t('oauth2Clients.savedSecretContinue')}
-                  </Button>
-                </div>
-              </div>
-            ) : null}
+      {initialRow ? <ConnectionDetails issuer={issuer} clientId={initialRow.clientId} callbacks={initialRow.redirectUris} /> : null}
 
-            <fieldset disabled={!canWrite || busy} className="space-y-10">
-            <Section id={SECTION_IDS.basic} title={t('oauth2Clients.sectionBasic')}>
-              <div className="app-form-field">
-                <RequiredFieldLabel htmlFor="idp-name">{t('oauth2Clients.colName')}</RequiredFieldLabel>
-                <Input
-                  id="idp-name"
-                  value={form.name}
-                  onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-                />
-                <FieldHint text={t('oauth2Clients.hintName')} />
-              </div>
-              <div className="app-form-field">
-                <Label htmlFor="idp-client-id" className="text-sm font-semibold text-foreground">
-                  {t('oauth2Clients.colClientId')}
-                </Label>
-                {mode === 'edit' ? (
-                  <div className="rounded-xl border border-border/70 bg-muted/30 px-1 py-1 shadow-inner">
-                    <Input
-                      id="idp-client-id"
-                      value={form.clientId}
-                      onChange={(e) => setForm((p) => ({ ...p, clientId: e.target.value }))}
-                      disabled
-                      className="border-0 bg-transparent font-mono text-sm shadow-none focus-visible:ring-0"
-                    />
-                  </div>
-                ) : (
-                  <Input
-                    id="idp-client-id"
-                    value={form.clientId}
-                    onChange={(e) => setForm((p) => ({ ...p, clientId: e.target.value }))}
-                    placeholder={t('oauth2Clients.clientIdPlaceholder')}
-                    className="font-mono text-sm"
-                  />
+      <div className="gap-10 lg:grid lg:grid-cols-[10rem_minmax(0,1fr)] lg:items-start">
+        <nav aria-label={t('oauth2Clients.navSections')} className="sticky top-24 hidden flex-col gap-1 lg:flex">
+          {sections.map(({ id, label }) => (
+            <a key={id} href={`#${id}`} className="rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-tone-soft hover:text-tone">{label}</a>
+          ))}
+        </nav>
+
+        <form ref={formRef} noValidate onSubmit={save} className="min-w-0">
+          <fieldset disabled={!canWrite || busy} className="min-w-0 space-y-6">
+            <Section {...sections[0]} title={sections[0].label}>
+              <Field label={t('oauth2Clients.colName')} hint={t('oauth2Clients.hintName')} error={errors.name} required>
+                {(control) => text('name', control)}
+              </Field>
+              <Field label={t('oauth2Clients.colClientId')} hint={t('oauth2Clients.hintClientId')}>
+                {(control) =>
+                  initialRow ? (
+                    <Input {...control} readOnly className="bg-muted font-mono" value={initialRow.clientId} />
+                  ) : (
+                    text('clientId', control, { className: 'font-mono', placeholder: t('oauth2Clients.clientIdPlaceholder'), autoComplete: 'off' })
+                  )
+                }
+              </Field>
+            </Section>
+
+            <Section {...sections[1]} title={sections[1].label}>
+              <Field label={t('oauth2Clients.redirectUris')} hint={t('oauth2Clients.hintRedirect')} error={errors.redirectLines} required>
+                {(control) => (
+                  <Textarea {...control} rows={4} className="font-mono text-[0.8125rem]" placeholder="https://app.example.com/oauth/callback" value={form.redirectLines} onChange={(e) => patch({ redirectLines: e.target.value })} />
                 )}
-                <FieldHint text={t('oauth2Clients.hintClientId')} />
-              </div>
+              </Field>
+              <Field label={t('oauth2Clients.postLogoutUris')} hint={t('oauth2Clients.hintPostLogout')}>
+                {(control) => (
+                  <Textarea {...control} rows={3} className="font-mono text-[0.8125rem]" placeholder="https://app.example.com/" value={form.postLogoutLines} onChange={(e) => patch({ postLogoutLines: e.target.value })} />
+                )}
+              </Field>
             </Section>
 
-            <Section id={SECTION_IDS.branding} title={t('oauth2Clients.sectionBranding')}>
-              <div className="app-form-field">
-                <Label htmlFor="oauth-logoUrl" className="text-sm font-semibold text-foreground">{t('oauth2Clients.logoUrl')}</Label>
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-                  {showLogoPreview ? (
-                    <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border/80 bg-muted/40">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={logoPreviewUrl}
-                        alt=""
-                        className="max-h-full max-w-full object-contain"
-                        onError={(e) => {
-                          e.currentTarget.style.visibility = 'hidden'
-                        }}
-                      />
-                    </div>
-                  ) : null}
-                  <div className="min-w-0 flex-1 space-y-2.5">
-                    <Input
-                      id="oauth-logoUrl" value={form.logoUrl}
-                      onChange={(e) => setForm((p) => ({ ...p, logoUrl: e.target.value }))}
-                      placeholder="https://"
-                    />
-                    <FieldHint text={t('oauth2Clients.hintLogo')} />
-                  </div>
-                </div>
-              </div>
-              <div className="grid gap-6 sm:grid-cols-2">
-                <div className="app-form-field">
-                  <Label htmlFor="oauth-clientUri" className="text-sm font-semibold text-foreground">{t('oauth2Clients.clientUri')}</Label>
-                  <Input
-                    id="oauth-clientUri" value={form.clientUri}
-                    onChange={(e) => setForm((p) => ({ ...p, clientUri: e.target.value }))}
-                    placeholder="https://"
-                  />
-                </div>
-                <div className="app-form-field">
-                  <Label htmlFor="oauth-policyUri" className="text-sm font-semibold text-foreground">{t('oauth2Clients.policyUri')}</Label>
-                  <Input
-                    id="oauth-policyUri" value={form.policyUri}
-                    onChange={(e) => setForm((p) => ({ ...p, policyUri: e.target.value }))}
-                    placeholder="https://"
-                  />
-                </div>
-                <div className="app-form-field sm:col-span-2">
-                  <Label htmlFor="oauth-tosUri" className="text-sm font-semibold text-foreground">{t('oauth2Clients.tosUri')}</Label>
-                  <Input
-                    id="oauth-tosUri" value={form.tosUri}
-                    onChange={(e) => setForm((p) => ({ ...p, tosUri: e.target.value }))}
-                    placeholder="https://"
-                  />
-                </div>
-              </div>
-            </Section>
+            <Section {...sections[2]} title={sections[2].label}>
+              <Field label={t('oauth2Clients.accessPolicy')} hint={t('oauth2Clients.hintAccessPolicy')}>
+                {(control) => (
+                  <NativeSelect {...control} value={form.accessPolicy} onChange={(e) => patch({ accessPolicy: e.target.value as OAuth2ClientFormState['accessPolicy'] })}>
+                    <option value="anyone">{t('oauth2Clients.accessAnyone')}</option>
+                    <option value="tenant_members">{t('oauth2Clients.accessTenantMembers')}</option>
+                  </NativeSelect>
+                )}
+              </Field>
 
-            <Section id={SECTION_IDS.callbacks} title={t('oauth2Clients.sectionCallbacks')}>
-              <div className="app-form-field">
-                <RequiredFieldLabel htmlFor="idp-redirect">{t('oauth2Clients.redirectUris')}</RequiredFieldLabel>
-                <Textarea
-                  id="idp-redirect"
-                  value={form.redirectLines}
-                  onChange={(e) => setForm((p) => ({ ...p, redirectLines: e.target.value }))}
-                  rows={5}
-                  className="min-h-[120px] resize-y font-mono text-xs leading-relaxed"
-                  placeholder="https://app.example.com/oauth/callback"
-                />
-                <FieldHint text={t('oauth2Clients.hintRedirect')} />
-              </div>
-              <div className="app-form-field">
-                <Label htmlFor="idp-post-logout" className="text-sm font-semibold text-foreground">
-                  {t('oauth2Clients.postLogoutUris')}
-                </Label>
-                <Textarea
-                  id="idp-post-logout"
-                  value={form.postLogoutLines}
-                  onChange={(e) => setForm((p) => ({ ...p, postLogoutLines: e.target.value }))}
-                  rows={4}
-                  className="resize-y font-mono text-xs leading-relaxed"
-                  placeholder="https://app.example.com/"
-                />
-                <FieldHint text={t('oauth2Clients.hintPostLogout')} />
-              </div>
-            </Section>
+              <fieldset className="min-w-0">
+                <legend className="text-sm font-medium">{t('oauth2Clients.colScopes')}</legend>
+                <p className="mb-1 text-[0.8125rem] leading-5 text-muted-foreground">{t('oauth2Clients.hintScopes')}</p>
+                <CheckboxRow id="scope-openid" label={t('oauth2Clients.scopeOpenid')} checked disabled />
+                <CheckboxRow id="scope-profile" label={t('oauth2Clients.scopeProfile')} checked={form.scopeProfile} onChange={(scopeProfile) => patch({ scopeProfile })} />
+                <CheckboxRow id="scope-email" label={t('oauth2Clients.scopeEmail')} checked={form.scopeEmail} onChange={(scopeEmail) => patch({ scopeEmail })} />
+                <CheckboxRow id="scope-permissions" label={t('oauth2Clients.scopePermissions')} hint={t('oauth2Clients.hintScopePermissions')} checked={form.scopePermissions} onChange={(scopePermissions) => patch({ scopePermissions })} />
+                <CheckboxRow id="scope-offline" label={t('oauth2Clients.scopeOffline')} checked={form.scopeOffline} disabled={!form.grantRefreshToken} onChange={(scopeOffline) => patch({ scopeOffline })} />
+              </fieldset>
 
-            <Section id={SECTION_IDS.security} title={t('oauth2Clients.sectionSecurity')}>
-              <div className="app-form-field">
-                <Label htmlFor="idp-access-policy" className="text-sm font-semibold text-foreground">
-                  {t('oauth2Clients.accessPolicy')}
-                </Label>
-                <select
-                  id="idp-access-policy"
-                  className="h-10 w-full rounded-md border bg-background px-3 text-sm"
-                  value={form.accessPolicy}
-                  onChange={(e) =>
-                    setForm((p) => ({ ...p, accessPolicy: e.target.value as OAuth2ClientFormState['accessPolicy'] }))
-                  }
-                >
-                  <option value="anyone">{t('oauth2Clients.accessAnyone')}</option>
-                  <option value="tenant_members">{t('oauth2Clients.accessTenantMembers')}</option>
-                </select>
-                <FieldHint text={t('oauth2Clients.hintAccessPolicy')} />
-              </div>
-              <div className="flex gap-3 rounded-xl border border-border/70 bg-muted/25 px-4 py-3">
-                <Checkbox
-                  id="grantRef"
-                  className="mt-0.5"
+              <div className="border-t border-border pt-4">
+                <CheckboxRow
+                  id="grant-refresh"
+                  label={t('oauth2Clients.grantRefresh')}
+                  hint={t('oauth2Clients.hintGrantRefresh')}
                   checked={form.grantRefreshToken}
-                  onCheckedChange={(v) =>
-                    setForm((p) => ({
-                      ...p,
-                      grantRefreshToken: !!v,
-                      scopeOffline: !!v ? p.scopeOffline : false,
-                    }))
-                  }
+                  onChange={(grantRefreshToken) => patch({ grantRefreshToken, ...(grantRefreshToken ? {} : { scopeOffline: false }) })}
                 />
-                <div className="min-w-0">
-                  <Label htmlFor="grantRef" className="cursor-pointer text-sm font-semibold leading-snug">
-                    {t('oauth2Clients.grantRefresh')}
-                  </Label>
-                  <FieldHint text={t('oauth2Clients.hintGrantRefresh')} />
-                </div>
+                <CheckboxRow id="confidential" label={t('oauth2Clients.confidential')} checked={form.confidential} onChange={(confidential) => patch({ confidential })} />
               </div>
-              <div className="space-y-3">
-                <Label className="text-sm font-semibold text-foreground">{t('oauth2Clients.hintScopes')}</Label>
-                <div className="flex flex-wrap gap-x-5 gap-y-3 rounded-xl border border-border/70 bg-card px-4 py-3.5">
-                  <div className="flex items-center gap-2.5 opacity-80">
-                    <Checkbox id="scOidc" checked disabled />
-                    <Label htmlFor="scOidc" className="cursor-default text-sm font-normal">
-                      {t('oauth2Clients.scopeOpenid')}
-                    </Label>
-                  </div>
-                  <div className="flex items-center gap-2.5">
-                    <Checkbox
-                      id="scProf"
-                      checked={form.scopeProfile}
-                      onCheckedChange={(v) => setForm((p) => ({ ...p, scopeProfile: !!v }))}
-                    />
-                    <Label htmlFor="scProf" className="cursor-pointer text-sm font-normal">
-                      {t('oauth2Clients.scopeProfile')}
-                    </Label>
-                  </div>
-                  <div className="flex items-center gap-2.5">
-                    <Checkbox
-                      id="scMail"
-                      checked={form.scopeEmail}
-                      onCheckedChange={(v) => setForm((p) => ({ ...p, scopeEmail: !!v }))}
-                    />
-                    <Label htmlFor="scMail" className="cursor-pointer text-sm font-normal">
-                      {t('oauth2Clients.scopeEmail')}
-                    </Label>
-                  </div>
-                  <div className="flex items-center gap-2.5">
-                    <Checkbox
-                      id="scOff"
-                      checked={form.scopeOffline}
-                      disabled={!form.grantRefreshToken}
-                      onCheckedChange={(v) => {
-                        const on = !!v
-                        setForm((p) => ({
-                          ...p,
-                          scopeOffline: on,
-                          grantRefreshToken: on ? true : p.grantRefreshToken,
-                        }))
-                      }}
-                    />
-                    <Label
-                      htmlFor="scOff"
-                      className={cn(
-                        'cursor-pointer text-sm font-normal',
-                        !form.grantRefreshToken && 'text-muted-foreground'
-                      )}
-                    >
-                      {t('oauth2Clients.scopeOffline')}
-                    </Label>
-                  </div>
-                  <div className="flex items-center gap-2.5">
-                    <Checkbox
-                      id="scPerm"
-                      checked={form.scopePermissions}
-                      onCheckedChange={(v) => setForm((p) => ({ ...p, scopePermissions: !!v }))}
-                    />
-                    <Label htmlFor="scPerm" className="cursor-pointer text-sm font-normal">
-                      {t('oauth2Clients.scopePermissions')}
-                    </Label>
-                  </div>
-                </div>
-                <FieldHint text={t('oauth2Clients.hintScopePermissions')} />
-              </div>
-              <details className="space-y-4 rounded-lg border p-4">
-                <summary className="cursor-pointer text-sm font-medium">{t('oauth2Clients.sectionAdvanced')}</summary>
-              <div className="grid gap-6 sm:grid-cols-3">
-                <div className="app-form-field">
-                  <Label htmlFor="oauth-accessTokenTtlSeconds" className="text-sm font-semibold text-foreground">{t('oauth2Clients.accessTokenTtl')}</Label>
-                  <Input
-                    id="oauth-accessTokenTtlSeconds" type="number"
-                    min={300}
-                    max={86400}
-                    value={form.accessTokenTtlSeconds}
-                    onChange={(e) =>
-                      setForm((p) => ({ ...p, accessTokenTtlSeconds: Number(e.target.value) || 3600 }))
-                    }
-                  />
-                  <FieldHint text={t('oauth2Clients.hintAccessTtl')} />
-                </div>
-                <div className="app-form-field">
-                  <Label htmlFor="oauth-refreshTokenTtlDays" className="text-sm font-semibold text-foreground">{t('oauth2Clients.refreshTokenTtl')}</Label>
-                  <Input
-                    id="oauth-refreshTokenTtlDays" type="number"
-                    min={1}
-                    max={365}
-                    value={form.refreshTokenTtlDays}
-                    onChange={(e) =>
-                      setForm((p) => ({ ...p, refreshTokenTtlDays: Number(e.target.value) || 30 }))
-                    }
-                  />
-                  <FieldHint text={t('oauth2Clients.hintRefreshTtl')} />
-                </div>
-                <div className="app-form-field sm:col-span-1">
-                  <Label htmlFor="oauth-authorizationCodeTtlMinutes" className="text-sm font-semibold text-foreground">{t('oauth2Clients.authCodeTtl')}</Label>
-                  <Input
-                    id="oauth-authorizationCodeTtlMinutes" type="number"
-                    min={1}
-                    max={60}
-                    value={form.authorizationCodeTtlMinutes}
-                    onChange={(e) =>
-                      setForm((p) => ({
-                        ...p,
-                        authorizationCodeTtlMinutes: Number(e.target.value) || 10,
-                      }))
-                    }
-                  />
-                  <FieldHint text={t('oauth2Clients.hintCodeTtl')} />
-                </div>
-              </div>
-              </details>
-              <div className="flex gap-3 rounded-xl border border-border/70 bg-card px-4 py-3">
-                <Checkbox
-                  id="oauthConf"
-                  className="mt-0.5"
-                  checked={form.confidential}
-                  onCheckedChange={(v) => setForm((p) => ({ ...p, confidential: !!v }))}
-                />
-                <Label htmlFor="oauthConf" className="cursor-pointer text-sm font-semibold leading-snug">
-                  {t('oauth2Clients.confidential')}
-                </Label>
-              </div>
-              {form.confidential && mode === 'create' ? (
-                <div className="app-form-field">
-                  <Label className="text-sm font-semibold text-foreground">{t('oauth2Clients.optionalSecret')}</Label>
-                  <Input
-                    type="password"
-                    autoComplete="new-password"
-                    value={form.clientSecret}
-                    onChange={(e) => setForm((p) => ({ ...p, clientSecret: e.target.value }))}
-                    placeholder={t('oauth2Clients.secretPlaceholder')}
-                  />
-                </div>
-              ) : null}
-              {form.confidential && mode === 'edit' ? (
-                <>
-                  <div className="app-form-field">
-                    <Label className="text-sm font-semibold text-foreground">
-                      {t('oauth2Clients.newSecretOptional')}
-                    </Label>
-                    <Input
-                      type="password"
-                      autoComplete="new-password"
-                      value={form.clientSecret}
-                      onChange={(e) => setForm((p) => ({ ...p, clientSecret: e.target.value }))}
-                    />
-                  </div>
-                  <div className="flex gap-3 rounded-xl border border-dashed border-border/80 bg-muted/15 px-4 py-3">
-                    <Checkbox
-                      id="oauthRegen"
-                      className="mt-0.5"
-                      checked={form.regenerateSecret}
-                      onCheckedChange={(v) => setForm((p) => ({ ...p, regenerateSecret: !!v }))}
-                    />
-                    <Label htmlFor="oauthRegen" className="cursor-pointer text-sm font-medium leading-snug">
-                      {t('oauth2Clients.regenerateSecret')}
-                    </Label>
-                  </div>
+
+              {form.confidential ? (
+                <div className="app-form-stack rounded-xl bg-muted p-4">
+                  <Field label={t(initialRow ? 'oauth2Clients.newSecretOptional' : 'oauth2Clients.optionalSecret')}>
+                    {(control) => (
+                      <PasswordInput
+                        {...control}
+                        autoComplete="new-password"
+                        placeholder={initialRow ? undefined : t('oauth2Clients.secretPlaceholder')}
+                        value={form.clientSecret}
+                        onChange={(e) => patch({ clientSecret: e.target.value })}
+                      />
+                    )}
+                  </Field>
+                  {initialRow ? (
+                    <CheckboxRow id="regenerate-secret" label={t('oauth2Clients.regenerateSecret')} checked={form.regenerateSecret} onChange={(regenerateSecret) => patch({ regenerateSecret })} />
+                  ) : null}
                   {initialRow && !initialRow.isPublic && (form.regenerateSecret || form.clientSecret.trim()) ? (
-                    <div className="app-form-field">
-                      <Label htmlFor="idp-secret-grace" className="text-sm font-semibold text-foreground">
-                        {t('oauth2Clients.secretGrace')}
-                      </Label>
-                      <select
-                        id="idp-secret-grace"
-                        className="h-10 w-full rounded-md border bg-background px-3 text-sm"
-                        value={form.secretGraceHours}
-                        onChange={(e) => setForm((p) => ({ ...p, secretGraceHours: Number(e.target.value) }))}
-                      >
-                        <option value={0}>{t('oauth2Clients.secretGraceNone')}</option>
-                        <option value={24}>{t('oauth2Clients.secretGraceDay')}</option>
-                        <option value={168}>{t('oauth2Clients.secretGraceWeek')}</option>
-                      </select>
-                      <FieldHint text={t('oauth2Clients.hintSecretGrace')} />
-                    </div>
+                    <Field label={t('oauth2Clients.secretGrace')} hint={t('oauth2Clients.hintSecretGrace')}>
+                      {(control) => (
+                        <NativeSelect {...control} value={form.secretGraceHours} onChange={(e) => patch({ secretGraceHours: Number(e.target.value) })}>
+                          <option value={0}>{t('oauth2Clients.secretGraceNone')}</option>
+                          <option value={24}>{t('oauth2Clients.secretGraceDay')}</option>
+                          <option value={168}>{t('oauth2Clients.secretGraceWeek')}</option>
+                        </NativeSelect>
+                      )}
+                    </Field>
                   ) : null}
                   {initialRow?.previousSecretExpiresAt ? (
-                    <p className="text-sm text-muted-foreground">
-                      {t('oauth2Clients.previousSecretUntil')} {new Date(initialRow.previousSecretExpiresAt).toLocaleString()}
+                    // 服务端与浏览器时区不同，时间文字以浏览器为准
+                    <p className="text-sm text-muted-foreground" suppressHydrationWarning>
+                      {t('oauth2Clients.previousSecretUntil')} {new Date(initialRow.previousSecretExpiresAt).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en')}
                     </p>
                   ) : null}
-                </>
+                </div>
               ) : null}
+
+              {/* 收起时也要能看到并聚焦里面的错误 */}
+              <details open={Object.keys(ttlRanges).some((key) => key in errors) || undefined} className="rounded-xl border border-border p-4">
+                <summary className="text-sm font-medium">{t('oauth2Clients.sectionAdvanced')}</summary>
+                <div className="mt-4 grid gap-5 sm:grid-cols-3">
+                  {number('accessTokenTtlSeconds', t('oauth2Clients.accessTokenTtl'), t('oauth2Clients.hintAccessTtl'))}
+                  {number('refreshTokenTtlDays', t('oauth2Clients.refreshTokenTtl'), t('oauth2Clients.hintRefreshTtl'))}
+                  {number('authorizationCodeTtlMinutes', t('oauth2Clients.authCodeTtl'), t('oauth2Clients.hintCodeTtl'))}
+                </div>
+              </details>
             </Section>
 
+            <Section {...sections[3]} title={sections[3].label}>
+              <div className="flex items-start gap-4">
+                {/^https:\/\//i.test(form.logoUrl.trim()) ? (
+                  // 图标是接入方的外部地址，不走图片优化代理
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    key={form.logoUrl}
+                    src={form.logoUrl.trim()}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="size-16 shrink-0 rounded-xl border border-border bg-card object-contain"
+                    onError={(e) => { e.currentTarget.style.visibility = 'hidden' }}
+                  />
+                ) : null}
+                <div className="min-w-0 flex-1">{url('logoUrl', t('oauth2Clients.logoUrl'), t('oauth2Clients.hintLogo'))}</div>
+              </div>
+              {url('clientUri', t('oauth2Clients.clientUri'))}
+              <div className="grid gap-5 sm:grid-cols-2">
+                {url('policyUri', t('oauth2Clients.policyUri'))}
+                {url('tosUri', t('oauth2Clients.tosUri'))}
+              </div>
+            </Section>
+          </fieldset>
 
-            </fieldset>
-          </CardContent>
-          <CardFooter className="flex flex-wrap items-center justify-end gap-3 border-t border-border/60 bg-muted/15 px-5 py-4 sm:px-8">
-            <Button type="button" variant="ghost" className="text-muted-foreground" disabled={busy} onClick={() => router.push('/applications')}>
-              {t('common.cancel')}
-            </Button>
-            <Button
-              type="button"
-              disabled={!canWrite || busy || showSecretBanner}
-              onClick={() => void handleSubmit()}
-              className="min-w-[7.5rem] bg-emerald-600 font-semibold text-white shadow-sm hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500"
-            >
-              {t('common.save')}
-            </Button>
-          </CardFooter>
-        </Card>
+          {canWrite ? (
+            <div className="glass glass-strong sticky bottom-4 z-10 mt-6 space-y-3 rounded-2xl p-3 sm:px-4">
+              <FormAlert>{error || (errorCount > 0 ? t('ui.unsavedFields', { count: errorCount }) : '')}</FormAlert>
+              <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+                <Button asChild variant="outline"><Link href="/applications">{t('common.cancel')}</Link></Button>
+                <Button type="submit" loading={busy} disabled={Boolean(newSecret)}>{busy ? t('experience.saving') : t('common.save')}</Button>
+              </div>
+            </div>
+          ) : null}
+        </form>
       </div>
     </PageShell>
   )

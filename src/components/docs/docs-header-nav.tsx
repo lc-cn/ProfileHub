@@ -10,7 +10,7 @@ export function DocsHeaderNav() {
 
   return (
     <nav
-      className="-mx-1 flex min-w-0 max-w-[min(100%,48rem)] flex-nowrap items-center gap-0.5 overflow-x-auto overscroll-x-contain px-1 pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] sm:gap-1 [&::-webkit-scrollbar]:hidden"
+      className="-mx-1 flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto overscroll-x-contain px-1 pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       aria-label="文档导航"
     >
       {docsNavItems.map((item) => {
@@ -19,11 +19,12 @@ export function DocsHeaderNav() {
           <Link
             key={item.href}
             href={item.href}
+            aria-current={active ? 'page' : undefined}
             className={cn(
-              'shrink-0 rounded-lg px-2 py-1.5 text-xs transition-colors sm:px-3 sm:py-2 sm:text-sm',
+              'flex min-h-10 shrink-0 items-center rounded-lg px-3 text-sm transition-colors focus-visible:outline-offset-[-2px]',
               active
-                ? 'bg-muted font-medium text-foreground'
-                : 'text-muted-foreground hover:bg-muted/80 hover:text-foreground'
+                ? 'bg-tone-soft font-medium text-tone'
+                : 'text-muted-foreground hover:bg-foreground/6 hover:text-foreground'
             )}
           >
             {item.label}

@@ -1,4 +1,8 @@
+'use client'
+
 import type { ReactNode } from 'react'
+import { usePathname } from 'next/navigation'
+import { sectionForPath } from '@/components/layout/nav-config'
 import { cn } from '@/lib/utils'
 
 export type PageMainVariant = 'wide' | 'narrow'
@@ -10,12 +14,10 @@ export function PageMain({
   children,
   className,
   variant = 'wide',
-  density = 'default',
 }: {
   children: ReactNode
   className?: string
   variant?: PageMainVariant
-  density?: 'default' | 'comfortable'
 }) {
   return (
     <div
@@ -23,7 +25,6 @@ export function PageMain({
       className={cn(
         'app-page',
         variant === 'narrow' && 'app-page--narrow',
-        density === 'comfortable' && 'app-page--comfortable',
         className
       )}
     >
@@ -39,18 +40,15 @@ export function PageMain({
 export function PageShell({
   children,
   className,
-  density = 'default',
   mainVariant = 'wide',
 }: {
   children: ReactNode
   className?: string
-  /** comfortable：区块间距略紧，适合信息密度高的页 */
-  density?: 'default' | 'comfortable'
   /** 版心宽窄（默认全站列表类 wide） */
   mainVariant?: PageMainVariant
 }) {
   return (
-    <PageMain variant={mainVariant} density={density} className={className}>
+    <PageMain variant={mainVariant} className={className}>
       {children}
     </PageMain>
   )
@@ -68,8 +66,13 @@ export function PageHeader({
   actions?: ReactNode
   className?: string
 }) {
+  const { icon: Icon } = sectionForPath(usePathname())
   return (
     <header className={cn('app-page-header', className)}>
+      <div className="flex min-w-0 items-start gap-3.5">
+      <span className="app-tone-tile size-10 sm:size-12">
+        <Icon className="size-5 sm:size-6" aria-hidden />
+      </span>
       <div className="min-w-0 space-y-1">
         <h1 className="app-page-title">{title}</h1>
         {description != null ? (
@@ -80,12 +83,8 @@ export function PageHeader({
           )
         ) : null}
       </div>
+      </div>
       {actions ? <div className="app-page-header-actions">{actions}</div> : null}
     </header>
   )
-}
-
-/** 卡片顶工具行（搜索 + 按钮等），可传 className 微调对齐（如 items-stretch） */
-export function CardToolbar({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn('app-card-toolbar', className)}>{children}</div>
 }

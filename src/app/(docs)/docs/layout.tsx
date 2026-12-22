@@ -1,28 +1,30 @@
+import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { DocsHeaderNav } from '@/components/docs/docs-header-nav'
+import { BrandMark } from '@/components/layout/brand-mark'
+import { Preferences } from '@/components/layout/preferences'
+import { Button } from '@/components/ui/button'
 
-export default function DocsLayout({ children }: { children: React.ReactNode }) {
+export default function DocsLayout({ children }: { children: ReactNode }) {
   return (
-    <div className="min-h-[100dvh] bg-background text-foreground">
-      <header className="sticky top-0 z-10 border-b border-border/60 bg-card/90 backdrop-blur-md">
-        <div className="mx-auto flex min-h-14 max-w-[min(100%,80rem)] flex-col gap-3 px-4 py-3 sm:min-h-16 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:px-6 sm:py-0 lg:px-8 xl:px-10">
-          <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:gap-6 lg:gap-8">
-            <Link href="/docs" className="group shrink-0">
-              <span className="block text-sm font-semibold tracking-tight text-foreground group-hover:text-primary">
-                产品文档
-              </span>
-              <span className="hidden text-[0.65rem] font-medium uppercase tracking-wider text-muted-foreground sm:block">
-                多租户 · RBAC · OIDC
-              </span>
+    <div data-tone="coral" className="min-h-dvh">
+      <header className="sticky top-0 z-30 px-3 pt-3 sm:px-6 lg:px-8">
+        <div className="glass mx-auto flex max-w-[80rem] flex-col gap-1 rounded-2xl px-3 py-2 lg:flex-row lg:items-center lg:gap-6">
+          <div className="flex items-center justify-between gap-3">
+            <Link href="/docs" className="flex shrink-0 items-center gap-2.5 rounded-lg font-semibold">
+              <BrandMark className="size-8" />
+              <span className="max-[359px]:sr-only">产品文档</span>
             </Link>
-            <DocsHeaderNav />
+            <div className="flex items-center gap-2 lg:hidden">
+              <Preferences className="max-sm:hidden" />
+              <Button asChild size="sm" variant="outline"><Link href="/login">登录</Link></Button>
+            </div>
           </div>
-          <Link
-            href="/login"
-            className="shrink-0 rounded-full border border-border/80 bg-background px-4 py-2 text-xs font-medium text-foreground shadow-sm transition-colors hover:border-primary/40 hover:bg-muted/50 sm:text-sm"
-          >
-            控制台登录
-          </Link>
+          <DocsHeaderNav />
+          <div className="ml-auto hidden items-center gap-3 lg:flex">
+            <Preferences />
+            <Button asChild size="sm" variant="outline"><Link href="/login">登录</Link></Button>
+          </div>
         </div>
       </header>
       <main className="min-w-0">{children}</main>

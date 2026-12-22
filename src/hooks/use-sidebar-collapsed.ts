@@ -7,7 +7,7 @@ import {
   writeSidebarCollapsedToStorage,
 } from '@/lib/sidebar-state'
 
-const MD_UP = '(min-width: 768px)'
+const LG_UP = '(min-width: 1024px)'
 
 /**
  * 桌面端侧栏收起偏好：读写到 localStorage；移动端仅抽屉导航，忽略收起宽度。
@@ -19,7 +19,7 @@ export function useSidebarCollapsed() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const mq = window.matchMedia(MD_UP)
+    const mq = window.matchMedia(LG_UP)
     const sync = () => {
       queueMicrotask(() => setIsDesktop(mq.matches))
     }

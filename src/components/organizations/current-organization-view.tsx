@@ -1,9 +1,9 @@
 'use client'
 
-import Link from 'next/link'
-import { Building2 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import type { ReactNode } from 'react'
+import { PageHeader, PageShell } from '@/components/layout/page-shell'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent } from '@/components/ui/card'
 import { useI18n } from '@/i18n/context'
 import type { TenantLifecycleDisplay } from '@/lib/tenant-lifecycle-display'
 import { CurrentOrganizationMembersSection } from '@/components/organizations/current-organization-members-section'
@@ -13,6 +13,7 @@ type Props = {
   slug: string
   lifecycle: TenantLifecycleDisplay
   currentUserId: string
+  children?: ReactNode
 }
 
 function lifecycleMessageKey(l: TenantLifecycleDisplay): string {
@@ -26,40 +27,37 @@ export function CurrentOrganizationView({
   slug,
   lifecycle,
   currentUserId,
+  children,
 }: Props) {
   const { t } = useI18n()
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-6">
-      <div className="flex items-center gap-2">
-        <Button variant="ghost" size="sm" asChild>
-          <Link href="/">← {t('organizationsCurrent.backHome')}</Link>
-        </Button>
-      </div>
+    <PageShell>
+      <PageHeader title={t('organizationsCurrent.title')} description={t('organizationsCurrent.subtitle')} />
       <Card>
-        <CardHeader>
-          <div className="flex items-center gap-2 text-muted-foreground">
-            <Building2 className="size-5 shrink-0" aria-hidden />
-            <CardTitle className="text-xl">{t('organizationsCurrent.title')}</CardTitle>
-          </div>
-          <CardDescription>{t('organizationsCurrent.subtitle')}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4 text-sm">
-          <dl className="grid gap-3 sm:grid-cols-[8rem_1fr] sm:gap-x-4">
-            <dt className="text-muted-foreground">{t('organizationsCurrent.fieldName')}</dt>
-            <dd className="font-medium text-foreground">{name}</dd>
-            <dt className="text-muted-foreground">{t('organizationsCurrent.fieldSlug')}</dt>
-            <dd>
-              <code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">
-                {slug}
-              </code>
-            </dd>
-            <dt className="text-muted-foreground">{t('organizationsCurrent.fieldLifecycle')}</dt>
-            <dd className="font-medium text-foreground">{t(lifecycleMessageKey(lifecycle))}</dd>
+        <CardContent className="pt-5 sm:pt-6">
+          <dl className="grid gap-5 sm:grid-cols-3">
+            <div className="space-y-1">
+              <dt className="text-[0.8125rem] text-muted-foreground">{t('organizationsCurrent.fieldName')}</dt>
+              <dd className="break-words font-medium">{name}</dd>
+            </div>
+            <div className="space-y-1">
+              <dt className="text-[0.8125rem] text-muted-foreground">{t('organizationsCurrent.fieldSlug')}</dt>
+              <dd className="break-all font-mono text-sm">{slug}</dd>
+            </div>
+            <div className="space-y-1">
+              <dt className="text-[0.8125rem] text-muted-foreground">{t('organizationsCurrent.fieldLifecycle')}</dt>
+              <dd>
+                <Badge variant={lifecycle === 'archived' ? 'secondary' : lifecycle === 'suspended' ? 'warning' : 'success'}>
+                  {t(lifecycleMessageKey(lifecycle))}
+                </Badge>
+              </dd>
+            </div>
           </dl>
         </CardContent>
       </Card>
       <CurrentOrganizationMembersSection currentUserId={currentUserId} />
-    </div>
+      {children}
+    </PageShell>
   )
 }

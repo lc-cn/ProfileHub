@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { PageHeader, PageShell } from '@/components/layout/page-shell'
 import { useI18n } from '@/i18n/context'
 
 export function InvitationAccept() {
@@ -38,13 +39,16 @@ export function InvitationAccept() {
     } catch (error) { setError(error instanceof Error ? error.message : (zh ? '加入失败，请重试。' : 'Could not join. Try again.')) }
     finally { setBusy(false) }
   }
-  return <form onSubmit={accept} className="space-y-4 rounded-xl border bg-card p-5">
-    <h2 className="font-semibold">{zh ? '接受组织邀请' : 'Accept an organization invitation'}</h2>
-    <p className="text-sm text-muted-foreground">{zh ? '粘贴管理员分享的邀请码。确认后使用当前账号加入组织，不会创建新账号。' : 'Paste the invitation code shared by an administrator. You will join with your current account; no new account is created.'}</p>
-    <p className="break-all text-sm">{session?.user?.email}</p>
-    <Label htmlFor="invitation-token">{zh ? '邀请码' : 'Invitation code'}</Label>
-    <Input id="invitation-token" value={token} onChange={e => setToken(e.target.value)} autoComplete="off" required />
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    <Button disabled={busy || !token.trim()}>{busy ? (zh ? '正在加入…' : 'Joining…') : (zh ? '确认加入组织' : 'Join organization')}</Button>
-  </form>
+  return <PageShell mainVariant="narrow">
+    <PageHeader title={zh ? '接受组织邀请' : 'Accept an organization invitation'} description={zh ? '粘贴管理员分享的邀请码。确认后使用当前账号加入组织，不会创建新账号。' : 'Paste the invitation code shared by an administrator. You will join with your current account; no new account is created.'} />
+    <form onSubmit={accept} className="soft-card app-form-stack p-4 sm:p-6">
+    <p className="break-all text-sm"><span className="text-muted-foreground">{zh ? '当前账号：' : 'Current account: '}</span>{session?.user?.email}</p>
+    <div className="app-form-field">
+      <Label htmlFor="invitation-token">{zh ? '邀请码' : 'Invitation code'}</Label>
+    <Input id="invitation-token" value={token} onChange={e => setToken(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} className="font-mono" required />
+    </div>
+    {error && <p role="alert" className="rounded-xl bg-danger-soft px-4 py-3 text-sm text-danger">{error}</p>}
+    <Button className="sm:self-start" loading={busy} disabled={!token.trim()}>{busy ? (zh ? '正在加入…' : 'Joining…') : (zh ? '确认加入组织' : 'Join organization')}</Button>
+    </form>
+  </PageShell>
 }

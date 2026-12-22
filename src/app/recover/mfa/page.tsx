@@ -1,121 +1,100 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
+import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { getCsrfToken } from 'next-auth/react'
+import { Field, PasswordInput } from '@/components/common/field'
+import { FormAlert } from '@/components/common/form-dialog'
+import { AuthFrame } from '@/components/layout/auth-frame'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { useErrorText } from '@/hooks/use-error-text'
 import { useToast } from '@/hooks/use-toast'
 import { useI18n } from '@/i18n/context'
+import { requestJson } from '@/lib/request-json'
 
 export default function RecoverMfaPage() {
   const { t } = useI18n()
+  const errorText = useErrorText()
   const { toast } = useToast()
   const router = useRouter()
-  const searchParams = useSearchParams()
-  const token = searchParams.get('token') ?? ''
+  const token = useSearchParams().get('token') ?? ''
 
-  const [csrf, setCsrf] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [sent, setSent] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
 
-  const loadCsrf = useCallback(async () => {
-    const tok = await getCsrfToken()
-    setCsrf(tok ?? null)
-  }, [])
-
-  useEffect(() => {
-    queueMicrotask(() => {
-      void loadCsrf()
-    })
-  }, [loadCsrf])
-
-  async function onRequestRecovery(e: React.FormEvent) {
-    e.preventDefault()
-    if (!csrf) return
+  async function post(path: string, body: object, onDone: (message?: string) => void) {
+    if (busy) return
     setBusy(true)
+    setError('')
+    setSent('')
     try {
-      const res = await fetch('/api/auth/mfa/recovery/request', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ csrfToken: csrf, email: email.trim(), password }),
-      })
-      const data = await res.json()
-      if (!res.ok) {
-        toast({ title: t('common.error'), description: data.error ?? t('recover.fail'), variant: 'destructive' })
-        return
-      }
-      toast({ title: t('common.success'), description: data.message ?? t('mfa.recoveryRequested') })
+      const csrfToken = await getCsrfToken()
+      const data = await requestJson<{ message?: string }>(path, { method: 'POST', body: { ...body, csrfToken } })
+      onDone(data.message)
+    } catch (failure) {
+      setError(errorText(failure))
     } finally {
       setBusy(false)
     }
   }
 
-  async function onConfirm() {
-    if (!csrf || !token) {
-      toast({ title: t('common.error'), description: t('recover.missingToken'), variant: 'destructive' })
-      return
-    }
-    setBusy(true)
-    try {
-      const res = await fetch('/api/auth/mfa/recovery/confirm', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ csrfToken: csrf, token }),
-      })
-      const data = await res.json()
-      if (!res.ok) {
-        toast({ title: t('common.error'), description: data.error ?? t('recover.fail'), variant: 'destructive' })
-        return
-      }
-      toast({
-        title: t('common.success'),
-        description: data.message ?? t('recover.done'),
-      })
-      router.replace('/login')
-    } finally {
-      setBusy(false)
-    }
-  }
+  const back = (
+    <p className="text-center text-sm">
+      <Link href="/login" className="text-muted-foreground underline underline-offset-4 hover:text-foreground">{t('ui.backToLogin')}</Link>
+    </p>
+  )
 
   if (token) {
     return (
-      <div className="mx-auto flex min-h-[100dvh] w-full max-w-md flex-col justify-center px-4 py-12">
-        <h1 className="text-center text-2xl font-semibold tracking-tight">{t('recover.title')}</h1>
-        <p className="mt-3 text-center text-sm leading-relaxed text-muted-foreground">{t('recover.warning')}</p>
-        <Button className="mt-8 w-full" disabled={busy || !csrf || !token} onClick={() => void onConfirm()}>
-          {t('recover.confirm')}
-        </Button>
-      </div>
+      <AuthFrame title={t('recover.title')} description={t('recover.warning')}>
+        <div className="app-form-stack">
+          <FormAlert>{error}</FormAlert>
+          <Button
+            variant="destructive"
+            className="h-auto min-h-11 w-full whitespace-normal py-2"
+            loading={busy}
+            onClick={() =>
+              void post('/api/auth/mfa/recovery/confirm', { token }, (message) => {
+                toast({ title: message ?? t('recover.done') })
+                router.replace('/login')
+              })
+            }
+          >
+            {t('recover.confirm')}
+          </Button>
+          {back}
+        </div>
+      </AuthFrame>
     )
   }
 
   return (
-    <div className="mx-auto flex min-h-[100dvh] w-full max-w-md flex-col justify-center px-4 py-12">
-      <h1 className="text-center text-2xl font-semibold tracking-tight">{t('recover.title')}</h1>
-      <p className="mt-3 text-center text-sm leading-relaxed text-muted-foreground">{t('recover.requestIntro')}</p>
-      <form onSubmit={onRequestRecovery} className="mt-8 space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="rec-email">{t('login.email')}</Label>
-          <Input id="rec-email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="rec-pw">{t('common.password')}</Label>
-          <Input
-            id="rec-pw"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </div>
-        <Button type="submit" className="w-full" disabled={busy || !csrf}>
-          {t('mfa.requestRecovery')}
-        </Button>
+    <AuthFrame title={t('recover.title')} description={t('recover.requestIntro')}>
+      <form
+        className="app-form-stack"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void post('/api/auth/mfa/recovery/request', { email: email.trim(), password }, (message) =>
+            setSent(message ?? t('mfa.recoveryRequested'))
+          )
+        }}
+      >
+        <FormAlert>{error}</FormAlert>
+        {sent ? <p role="status" className="rounded-xl bg-success-soft px-4 py-3 text-sm leading-[1.375rem] text-success">{sent}</p> : null}
+        <Field label={t('login.email')}>
+          {(control) => <Input {...control} type="email" autoComplete="username" autoCapitalize="none" required value={email} onChange={(e) => setEmail(e.target.value)} />}
+        </Field>
+        <Field label={t('common.password')}>
+          {(control) => <PasswordInput {...control} autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />}
+        </Field>
+        <Button type="submit" className="w-full" loading={busy}>{t('mfa.requestRecovery')}</Button>
+        {back}
       </form>
-    </div>
+    </AuthFrame>
   )
 }

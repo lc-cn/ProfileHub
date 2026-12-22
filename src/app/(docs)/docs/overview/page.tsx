@@ -30,15 +30,15 @@ export default function DocsOverviewPage() {
             <Link className="font-medium text-primary underline-offset-4 hover:underline" href="/docs/tenants">
               多租户与组织治理
             </Link>
-            ：租户隔离、成员与 <code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">owner</code> /{' '}
-            <code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">admin</code> /{' '}
-            <code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">member</code> 角色、创建组织入口与只读租户策略等。
+            ：租户隔离、成员与 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">owner</code> /{' '}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">admin</code> /{' '}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">member</code> 角色、创建组织入口与只读租户策略等。
           </li>
           <li>
             <Link className="font-medium text-primary underline-offset-4 hover:underline" href="/docs/rbac">
               权限与治理
             </Link>
-            ：租户内 RBAC（<code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">Permission.code</code>）与第一波用户治理规则如何叠加，以及 HTTP 403 机器码含义。
+            ：租户内 RBAC（<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">Permission.code</code>）与第一波用户治理规则如何叠加，以及 HTTP 403 机器码含义。
           </li>
           <li>
             <Link className="font-medium text-primary underline-offset-4 hover:underline" href="/docs/console">
@@ -70,18 +70,18 @@ export default function DocsOverviewPage() {
       <section className="space-y-4">
         <h2 className="docs-article-h2">与「公开文档」和「控制台」的关系</h2>
         <p>
-          您正在阅读的 <code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">/docs</code> 路由<strong className="text-foreground">无需登录</strong>
+          您正在阅读的 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">/docs</code> 路由<strong className="text-foreground">无需登录</strong>
           ，便于评审、联调与分享。涉及租户数据、密钥与回调地址等敏感操作，必须在登录控制台后由具备相应权限的账号完成；切勿在公开场合泄露{' '}
-          <code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">client_secret</code> 或备份码。
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">client_secret</code> 或备份码。
         </p>
       </section>
 
       <section className="space-y-4">
         <h2 className="docs-article-h2">领域词汇与源码线索</h2>
         <p>
-          仓库根目录 <code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">CONTEXT.md</code> 汇总了租户、slug、平台管理员等术语；实现细节还可对照{' '}
-          <code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">docs/governance-matrix.md</code> 与{' '}
-          <code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">docs/adr/</code> 中的架构记录。
+          仓库根目录 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">CONTEXT.md</code> 汇总了租户、slug、平台管理员等术语；实现细节还可对照{' '}
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">docs/governance-matrix.md</code> 与{' '}
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">docs/adr/</code> 中的架构记录。
         </p>
       </section>
     </DocsArticle>

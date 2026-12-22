@@ -1,29 +1,27 @@
 import * as React from "react"
 import { Slot } from "@radix-ui/react-slot"
 import { cva, type VariantProps } from "class-variance-authority"
+import { LoaderCircle } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center whitespace-nowrap rounded-lg text-sm font-medium ring-offset-background transition-[color,box-shadow,background] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-transparent text-sm font-medium transition-[color,background-color,border-color,scale] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-55 disabled:active:scale-100 aria-busy:cursor-progress [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        default:
-          "bg-primary text-primary-foreground shadow-sm shadow-black/10 hover:bg-primary/90 hover:shadow-md dark:shadow-black/30",
-        destructive:
-          "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90",
-        outline:
-          "border border-input/80 bg-background shadow-sm hover:border-border hover:bg-muted/50 hover:shadow",
-        secondary:
-          "border border-transparent bg-secondary text-secondary-foreground shadow-sm hover:bg-secondary/85 hover:shadow",
-        ghost: "hover:bg-accent/80 hover:text-accent-foreground",
-        link: "text-primary underline-offset-4 hover:underline shadow-none",
+        default: "bg-primary text-primary-foreground hover:bg-[color-mix(in_srgb,var(--primary)_88%,var(--foreground))]",
+        destructive: "bg-destructive text-destructive-foreground hover:bg-[color-mix(in_srgb,var(--destructive)_86%,black)]",
+        outline: "border-border bg-card text-foreground hover:border-input hover:bg-muted",
+        secondary: "bg-secondary text-secondary-foreground hover:bg-[color-mix(in_srgb,var(--secondary)_90%,var(--foreground))]",
+        ghost: "text-foreground hover:bg-foreground/8",
+        link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
-        default: "h-10 px-4 py-2",
-        sm: "h-9 rounded-md px-3",
-        lg: "h-11 rounded-lg px-8",
-        icon: "h-10 w-10",
+        default: "h-11 px-4 md:h-10",
+        sm: "h-10 px-3 md:h-8 md:rounded-md",
+        lg: "h-11 px-6",
+        icon: "size-11 md:size-10",
+        "icon-sm": "size-11 md:size-8 md:rounded-md",
       },
     },
     defaultVariants: {
@@ -37,17 +35,28 @@ export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement>,
     VariantProps<typeof buttonVariants> {
   asChild?: boolean
+  /** 提交中：显示转圈并禁用，按钮文字由调用方改为进行时 */
+  loading?: boolean
 }
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, ...props }, ref) => {
+  ({ className, variant, size, asChild = false, loading = false, disabled, children, ...props }, ref) => {
     const Comp = asChild ? Slot : "button"
     return (
       <Comp
         className={cn(buttonVariants({ variant, size, className }))}
         ref={ref}
+        disabled={disabled || loading || undefined}
+        aria-busy={loading || undefined}
         {...props}
-      />
+      >
+        {asChild ? children : (
+          <>
+            {loading && <LoaderCircle className="size-4 animate-spin" aria-hidden />}
+            {children}
+          </>
+        )}
+      </Comp>
     )
   }
 )

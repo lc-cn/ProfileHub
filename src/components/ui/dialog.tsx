@@ -1,6 +1,9 @@
+"use client"
+
 import * as React from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { X } from "lucide-react"
+import { useI18n } from "@/i18n/context"
 import { cn } from "@/lib/utils"
 
 const Dialog = DialogPrimitive.Root
@@ -15,7 +18,7 @@ const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      "fixed inset-0 z-50 bg-[hsl(var(--overlay)/0.42)] backdrop-blur-[3px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 dark:bg-[hsl(var(--overlay)/0.58)]",
+      "fixed inset-0 z-50 bg-overlay duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:duration-120",
       className
     )}
     {...props}
@@ -26,27 +29,30 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+>(({ className, children, ...props }, ref) => {
+  const { t } = useI18n()
+  return (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "fixed left-[50%] top-[50%] z-50 flex max-h-[min(90dvh,calc(100dvh-2rem))] min-h-0 w-[calc(100vw-1.5rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] flex-col overflow-hidden border border-border/40 bg-card p-0 shadow-float ring-1 ring-black/[0.04] duration-200 dark:ring-white/10 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] sm:w-full sm:rounded-2xl",
+        "glass glass-strong fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] min-h-0 w-full flex-col overflow-hidden rounded-t-3xl p-0 shadow-float duration-220 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:slide-out-to-bottom-8 data-[state=open]:slide-in-from-bottom-8 data-[state=closed]:duration-120 sm:inset-0 sm:m-auto sm:h-fit sm:w-[calc(100vw-2rem)] sm:max-w-lg sm:rounded-3xl sm:data-[state=closed]:slide-out-to-bottom-2 sm:data-[state=open]:slide-in-from-bottom-2 motion-reduce:data-[state=open]:slide-in-from-bottom-0",
         className
       )}
       {...props}
     >
-      <div className="flex min-h-0 min-w-0 max-h-full flex-1 flex-col overflow-hidden px-5 pb-0 pt-12 sm:px-8 sm:pt-14">
+      <div className="flex max-h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-5 pt-5 sm:px-6 sm:pt-6">
         {children}
       </div>
-      <DialogPrimitive.Close className="absolute right-4 top-4 z-20 rounded-md opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground sm:right-6 sm:top-6">
-        <X className="h-4 w-4" />
-        <span className="sr-only">Close</span>
+      <DialogPrimitive.Close className="absolute right-3 top-3 z-20 grid size-10 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground">
+        <X className="size-4" aria-hidden />
+        <span className="sr-only">{t("ui.close")}</span>
       </DialogPrimitive.Close>
     </DialogPrimitive.Content>
   </DialogPortal>
-))
+  )
+})
 DialogContent.displayName = DialogPrimitive.Content.displayName
 
 const DialogHeader = ({
@@ -55,8 +61,7 @@ const DialogHeader = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "sticky top-0 z-10 flex shrink-0 flex-col gap-1.5 border-b border-border/50 bg-card/95 pb-4 pt-0 text-center backdrop-blur-md supports-[backdrop-filter]:bg-card/85 sm:text-left",
-      "-mx-5 px-5 sm:-mx-8 sm:px-8",
+      "flex shrink-0 flex-col gap-1.5 text-left pr-10",
       className
     )}
     {...props}
@@ -70,9 +75,7 @@ const DialogFooter = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "sticky bottom-0 z-10 mt-0 shrink-0 border-t border-border/50 bg-card/95 pb-6 pt-4 backdrop-blur-md supports-[backdrop-filter]:bg-card/85",
-      "-mx-5 px-5 sm:-mx-8 sm:px-8 sm:pb-8",
-      "flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
+      "flex shrink-0 flex-col-reverse gap-2 border-t border-border py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:flex-row sm:justify-end",
       className
     )}
     {...props}
@@ -87,7 +90,7 @@ const DialogTitle = React.forwardRef<
   <DialogPrimitive.Title
     ref={ref}
     className={cn(
-      "text-lg font-semibold leading-none tracking-tight text-foreground",
+      "text-lg font-semibold leading-7 text-foreground",
       className
     )}
     {...props}
@@ -101,7 +104,7 @@ const DialogDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Description
     ref={ref}
-    className={cn("text-sm text-muted-foreground", className)}
+    className={cn("text-sm leading-[1.375rem] text-muted-foreground", className)}
     {...props}
   />
 ))

@@ -1,31 +1,30 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState } from 'react'
+import Link from 'next/link'
+import { Key, Plus } from 'lucide-react'
+import { ConfirmDialog } from '@/components/common/confirm-dialog'
+import { DataTable, type Column } from '@/components/common/data-table'
+import { Field } from '@/components/common/field'
+import { FormDialog } from '@/components/common/form-dialog'
+import { RowActions } from '@/components/common/row-actions'
+import { SearchInput } from '@/components/common/search-input'
+import { ListSkeleton, LoadFailed, NoResults, StatePanel } from '@/components/common/states'
+import { PageHeader, PageShell } from '@/components/layout/page-shell'
+import { useManagementAccess } from '@/components/tenant/management-access'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardHeader } from '@/components/ui/card'
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
-} from '@/components/ui/dialog'
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
-import {
-  Accordion, AccordionContent, AccordionItem, AccordionTrigger,
-} from '@/components/ui/accordion'
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from '@/components/ui/select'
-import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { useManagementAccess } from '@/components/tenant/management-access'
-import { PermissionCodes as ActionCodes } from '@/lib/permission-codes'
+import { useRecordForm } from '@/hooks/use-record-form'
+import { useDebounced, useResource } from '@/hooks/use-resource'
 import { useToast } from '@/hooks/use-toast'
 import { useI18n } from '@/i18n/context'
-import { PageShell, PageHeader, CardToolbar } from '@/components/layout/page-shell'
-import { Plus, Pencil, Trash2, Search } from 'lucide-react'
+import { PermissionCodes } from '@/lib/permission-codes'
+import { requestJson } from '@/lib/request-json'
+import { cn } from '@/lib/utils'
 
 interface Application {
   id: string
@@ -38,7 +37,7 @@ interface Feature {
   name: string
   code: string
   applicationId: string
-  application: Application
+  application?: Application
 }
 
 interface Permission {
@@ -47,258 +46,194 @@ interface Permission {
   code: string
   description?: string
   featureId: string
-  feature: Feature
-  createdAt: string
 }
+
+const emptyForm = { name: '', code: '', description: '', featureId: '' }
 
 export default function PermissionsPage() {
   const { t } = useI18n()
-  const access = useManagementAccess()
-  const canCreate = access.can(ActionCodes.PERM_CREATE)
-  const canEdit = access.can(ActionCodes.PERM_UPDATE)
-  const canDelete = access.can(ActionCodes.PERM_DELETE)
-  const [saving, setSaving] = useState(false)
-  const [removing, setRemoving] = useState(false)
-  const [permissions, setPermissions] = useState<Permission[]>([])
-  const [features, setFeatures] = useState<Feature[]>([])
-  const [applications, setApplications] = useState<Application[]>([])
-  const [search, setSearch] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [deleteId, setDeleteId] = useState<string | null>(null)
-  const [editPerm, setEditPerm] = useState<Permission | null>(null)
-  const [form, setForm] = useState({ name: '', code: '', description: '', featureId: '' })
   const { toast } = useToast()
+  const access = useManagementAccess()
+  const canCreate = access.can(PermissionCodes.PERM_CREATE)
+  const canEdit = access.can(PermissionCodes.PERM_UPDATE)
+  const canDelete = access.can(PermissionCodes.PERM_DELETE)
 
-  const fetchAll = useCallback(async () => {
-    setLoading(true)
-    try {
-      const [permsRes, featuresRes, appsRes] = await Promise.all([
-        fetch(`/api/permissions?search=${encodeURIComponent(search)}`),
-        fetch('/api/features'),
-        fetch('/api/applications'),
-      ])
-      if (!permsRes.ok || !appsRes.ok || !featuresRes.ok) throw new Error(t('permissions.loadFail'))
-      setPermissions(await permsRes.json())
-      setFeatures(await featuresRes.json())
-      setApplications(await appsRes.json())
-    } catch {
-      toast({ title: t('common.error'), description: t('permissions.loadFail'), variant: 'destructive' })
-    } finally {
-      setLoading(false)
-    }
-  }, [search, toast, t])
+  const [search, setSearch] = useState('')
+  const query = useDebounced(search.trim())
+  const permissions = useResource<Permission[]>(`/api/permissions?search=${encodeURIComponent(query)}`)
+  const features = useResource<Feature[]>('/api/features')
+  const applications = useResource<Application[]>('/api/applications')
+  const [expanded, setExpanded] = useState<string[]>([])
+  const [deleting, setDeleting] = useState<Permission | null>(null)
 
-  useEffect(() => { fetchAll() }, [fetchAll])
+  const sources = [permissions, features, applications]
+  const failed = sources.some((source) => source.failed)
+  const ready = sources.every((source) => source.data)
+  const reloadAll = () => sources.forEach((source) => source.reload())
 
-  const grouped = applications.map(app => ({
-    app,
-    features: features
-      .filter(f => f.applicationId === app.id)
-      .map(f => ({
-        feature: f,
-        permissions: permissions.filter(p => p.featureId === f.id),
-      })),
-    total: permissions.filter(p => p.feature?.application?.id === app.id).length,
-  }))
+  const { form, errors, patch, ...editor } = useRecordForm({
+    endpoint: '/api/permissions',
+    empty: emptyForm,
+    validate: (values) => ({
+      ...(values.featureId ? {} : { featureId: t('permissions.selectFeature') }),
+      ...(values.name.trim() ? {} : { name: t('ui.required', { field: t('permissions.colName') }) }),
+      ...(values.code.trim() ? {} : { code: t('ui.required', { field: t('permissions.colCode') }) }),
+    }),
+    onSaved: (id) => {
+      toast({ title: t(id ? 'permissions.updated' : 'permissions.created') })
+      permissions.reload()
+    },
+  })
 
-  const openCreate = () => {
-    setEditPerm(null)
-    setForm({ name: '', code: '', description: '', featureId: '' })
-    setDialogOpen(true)
-  }
+  // 搜索时只留下有匹配权限的应用和功能，并直接展开
+  const groups = (applications.data ?? [])
+    .map((app) => {
+      const modules = (features.data ?? [])
+        .filter((feature) => feature.applicationId === app.id)
+        .map((feature) => ({ feature, items: (permissions.data ?? []).filter((permission) => permission.featureId === feature.id) }))
+        .filter((module) => !query || module.items.length > 0)
+      return { app, modules, total: modules.reduce((sum, module) => sum + module.items.length, 0) }
+    })
+    .filter((group) => !query || group.total > 0)
 
-  const openEdit = (perm: Permission) => {
-    setEditPerm(perm)
-    setForm({ name: perm.name, code: perm.code, description: perm.description || '', featureId: perm.featureId })
-    setDialogOpen(true)
-  }
+  const createButton = (
+    <Button disabled={!canCreate} title={canCreate ? undefined : t('experience.readOnly')} onClick={editor.create}>
+      <Plus className="size-4" aria-hidden />
+      {t('ui.createPermission')}
+    </Button>
+  )
 
-  const handleSubmit = async () => {
-    if (saving) return
-    setSaving(true)
-    try {
-      const url = editPerm ? `/api/permissions/${editPerm.id}` : '/api/permissions'
-      const res = await fetch(url, {
-        method: editPerm ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
-      })
-      if (!res.ok) throw new Error((await res.json()).error)
-      toast({
-        title: t('common.success'),
-        description: editPerm ? t('permissions.updated') : t('permissions.created'),
-      })
-      setDialogOpen(false)
-      fetchAll()
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error)
-      toast({ title: t('common.error'), description: message, variant: 'destructive' })
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleDelete = async () => {
-    if (!deleteId || removing) return
-    setRemoving(true)
-    try {
-      const res = await fetch(`/api/permissions/${deleteId}`, { method: 'DELETE' })
-      if (!res.ok) throw new Error(t('permissions.deleteFail'))
-      toast({ title: t('common.success'), description: t('permissions.deleted') })
-      fetchAll()
-    } catch {
-      toast({ title: t('common.error'), description: t('permissions.deleteFail'), variant: 'destructive' })
-    } finally {
-      setRemoving(false)
-      setDeleteId(null)
-    }
-  }
+  const columns: Column<Permission>[] = [
+    { key: 'name', header: t('permissions.colName'), role: 'title', cell: (permission) => permission.name, className: 'md:w-1/4' },
+    { key: 'code', header: t('permissions.colCode'), cell: (permission) => permission.code, className: 'font-mono text-[0.8125rem] text-muted-foreground md:w-1/4' },
+    { key: 'description', header: t('permissions.colDesc'), cell: (permission) => permission.description, className: 'text-muted-foreground' },
+    {
+      key: 'actions',
+      header: t('common.operation'),
+      role: 'actions',
+      cell: (permission) => (
+        <RowActions
+          name={permission.name}
+          canEdit={canEdit}
+          canDelete={canDelete}
+          deleteLabel={t('ui.deletePermission')}
+          onEdit={() => editor.edit(permission.id, { name: permission.name, code: permission.code, description: permission.description || '', featureId: permission.featureId })}
+          onDelete={() => setDeleting(permission)}
+        />
+      ),
+    },
+  ]
 
   return (
     <PageShell>
-      <PageHeader
-        title={t('permissions.title')}
-        description={t('permissions.subtitle')}
-        actions={
-          <Button className="w-full shrink-0 sm:w-auto" disabled={!canCreate} title={!canCreate ? t('experience.readOnly') : undefined} onClick={openCreate}>
-            <Plus className="mr-2 h-4 w-4" />
-            {t('permissions.create')}
-          </Button>
-        }
-      />
+      <PageHeader title={t('permissions.title')} description={t('permissions.subtitle')} actions={createButton} />
 
-      <Card>
-        <CardHeader>
-          <CardToolbar>
-            <div className="relative min-w-0 max-w-full flex-1 sm:max-w-sm">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input placeholder={t('permissions.searchPlaceholder')} value={search} onChange={e => setSearch(e.target.value)} className="pl-9" />
-            </div>
-            <Button variant="outline" onClick={fetchAll}>{t('common.search')}</Button>
-          </CardToolbar>
-        </CardHeader>
-      </Card>
+      <SearchInput value={search} onChange={setSearch} label={t('permissions.searchPlaceholder')} />
 
-      {loading ? (
-        <div className="py-10 text-center text-sm text-muted-foreground sm:py-12">{t('common.loading')}</div>
+      {failed ? (
+        <div className="soft-card"><LoadFailed onRetry={reloadAll} /></div>
+      ) : !ready ? (
+        <div className="soft-card px-4 py-2 sm:px-6"><ListSkeleton /></div>
+      ) : groups.length === 0 ? (
+        <div className="soft-card">
+          {query ? (
+            <NoResults onClear={() => setSearch('')} />
+          ) : (
+            <StatePanel
+              icon={Key}
+              title={t('ui.permissionsEmptyTitle')}
+              description={t('ui.permissionsEmptyDesc')}
+              action={<Button asChild><Link href="/applications">{t('ui.goToApps')}</Link></Button>}
+            />
+          )}
+        </div>
       ) : (
-        <Accordion type="multiple" className="app-accordion-stack">
-          {grouped.map(({ app, features: featureGroups, total }) => (
-            <AccordionItem
-              key={app.id}
-              value={app.id}
-              className="rounded-xl border border-border/50 bg-card shadow-card ring-1 ring-black/[0.03] dark:ring-white/10"
-            >
-              <AccordionTrigger className="px-3 py-2.5 hover:no-underline sm:px-5 sm:py-3.5">
-                <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
-                  <span className="min-w-0 break-words font-semibold text-foreground">{app.name}</span>
-                  <Badge variant="outline" className="shrink-0 text-xs">{app.code}</Badge>
-                  <Badge className="shrink-0 text-xs">{t('permissions.countBadge', { count: total })}</Badge>
-                </div>
+        <Accordion
+          type="multiple"
+          value={query ? groups.map((group) => group.app.id) : expanded}
+          onValueChange={(value) => !query && setExpanded(value)}
+          className={cn('space-y-3 transition-opacity', permissions.loading && 'opacity-55')}
+        >
+          {groups.map(({ app, modules, total }) => (
+            <AccordionItem key={app.id} value={app.id} className="soft-card">
+              <AccordionTrigger className="px-4 sm:px-6">
+                <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="min-w-0 break-words font-semibold">{app.name}</span>
+                  <span className="font-mono text-[0.8125rem] font-normal text-muted-foreground">{app.code}</span>
+                  <Badge variant={total > 0 ? 'tone' : 'secondary'} className="ml-auto">{t('permissions.countBadge', { count: total })}</Badge>
+                </span>
               </AccordionTrigger>
-              <AccordionContent className="space-y-6 px-3 pb-4 sm:space-y-7 sm:px-5 sm:pb-5">
-                {featureGroups.length === 0 ? (
-                  <p className="py-2 text-sm text-muted-foreground">{t('permissions.noFeatures')}</p>
-                ) : featureGroups.map(({ feature, permissions: perms }) => (
-                  <div key={feature.id} className="space-y-3 sm:space-y-4">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium text-foreground">{feature.name}</span>
-                      <Badge variant="secondary" className="text-xs">{feature.code}</Badge>
-                    </div>
-                    {perms.length === 0 ? (
-                      <p className="pl-4 text-xs text-muted-foreground">{t('permissions.noPermissionsUnder')}</p>
-                    ) : (
-                      <div className="-mx-1 overflow-x-auto sm:mx-0">
-                      <table className="w-full min-w-[28rem] text-sm">
-                        <thead>
-                          <tr className="bg-muted/50">
-                            <th className="app-table-head text-xs sm:text-sm">{t('permissions.colName')}</th>
-                            <th className="app-table-head text-xs sm:text-sm">{t('permissions.colCode')}</th>
-                            <th className="app-table-head text-xs sm:text-sm">{t('permissions.colDesc')}</th>
-                            <th className="app-table-head app-table-head-end text-xs sm:text-sm">{t('common.operation')}</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {perms.map(perm => (
-                            <tr key={perm.id} className="border-t border-border hover:bg-muted/40">
-                              <td className="app-table-cell text-sm">{perm.name}</td>
-                              <td className="app-table-cell font-mono text-xs text-muted-foreground">{perm.code}</td>
-                              <td className="app-table-cell text-muted-foreground">{perm.description || '-'}</td>
-                              <td className="app-table-cell app-table-cell-end">
-                                <div className="app-row-actions">
-                                  <Button variant="ghost" size="sm" aria-label={t('experience.edit') + ' ' + perm.name} disabled={!canEdit} title={!canEdit ? t('experience.readOnly') : undefined} onClick={() => openEdit(perm)}><Pencil className="h-3 w-3" /></Button>
-                                  <Button variant="ghost" size="sm" aria-label={t('common.delete') + ' ' + perm.name} disabled={!canDelete} title={!canDelete ? t('experience.readOnly') : undefined} onClick={() => setDeleteId(perm.id)}><Trash2 className="h-3 w-3 text-destructive" /></Button>
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                      </div>
-                    )}
-                  </div>
-                ))}
+              <AccordionContent className="space-y-6 px-4 pb-5 sm:px-6">
+                {modules.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">{t('permissions.noFeatures')}</p>
+                ) : (
+                  modules.map(({ feature, items }) => (
+                    <section key={feature.id} className="space-y-3">
+                      <h2 className="flex flex-wrap items-baseline gap-2 text-sm font-semibold">
+                        {feature.name}
+                        <span className="font-mono text-[0.8125rem] font-normal text-muted-foreground">{feature.code}</span>
+                      </h2>
+                      {items.length === 0 ? (
+                        <p className="text-sm text-muted-foreground">{t('permissions.noPermissionsUnder')}</p>
+                      ) : (
+                        <DataTable label={`${app.name} ${feature.name}`} columns={columns} rows={items} rowKey={(permission) => permission.id} />
+                      )}
+                    </section>
+                  ))
+                )}
               </AccordionContent>
             </AccordionItem>
           ))}
-          {grouped.length === 0 && (
-            <div className="py-10 text-center text-sm text-muted-foreground sm:py-12">{t('permissions.noApps')}</div>
-          )}
         </Accordion>
       )}
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader><DialogTitle>{editPerm ? t('permissions.editTitle') : t('permissions.createTitle')}</DialogTitle></DialogHeader>
-          <div className="app-dialog-body">
-            <div className="app-form-field">
-              <Label>{t('permissions.parentFeature')}</Label>
-              <Select value={form.featureId} onValueChange={v => setForm(p => ({ ...p, featureId: v }))}>
-                <SelectTrigger>
-                  <SelectValue placeholder={t('permissions.selectFeature')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {features.map(f => (
-                    <SelectItem key={f.id} value={f.id}>
-                      {f.application?.name} / {f.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="app-form-field">
-              <Label>{t('permissions.colName')}</Label>
-              <Input value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} />
-            </div>
-            <div className="app-form-field">
-              <Label>{t('permissions.colCode')}</Label>
-              <Input value={form.code} onChange={e => setForm(p => ({ ...p, code: e.target.value }))} placeholder={t('permissions.placeholderCode')} />
-            </div>
-            <div className="app-form-field">
-              <Label>{t('common.description')}</Label>
-              <Textarea value={form.description} onChange={e => setForm(p => ({ ...p, description: e.target.value }))} rows={2} />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" disabled={saving} onClick={() => setDialogOpen(false)}>{t('common.cancel')}</Button>
-            <Button disabled={saving || (editPerm ? !canEdit : !canCreate)} onClick={handleSubmit}>{t(saving ? 'experience.saving' : 'common.save')}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <FormDialog
+        {...editor.dialog}
+        title={t(editor.id ? 'permissions.editTitle' : 'ui.createPermission')}
+        submitLabel={t(editor.id ? 'ui.saveChanges' : 'ui.createPermission')}
+      >
+        <Field label={t('permissions.parentFeature')} error={errors.featureId} required>
+          {(control) => (
+            <Select value={form.featureId} onValueChange={(featureId) => patch({ featureId })}>
+              <SelectTrigger {...control}>
+                <SelectValue placeholder={t('permissions.selectFeature')} />
+              </SelectTrigger>
+              <SelectContent>
+                {features.data?.map((feature) => (
+                  <SelectItem key={feature.id} value={feature.id}>
+                    {feature.application?.name} / {feature.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </Field>
+        <Field label={t('permissions.colName')} error={errors.name} required>
+          {(control) => <Input {...control} value={form.name} onChange={(e) => patch({ name: e.target.value })} />}
+        </Field>
+        <Field label={t('permissions.colCode')} error={errors.code} required>
+          {(control) => (
+            <Input {...control} className="font-mono" autoCapitalize="none" spellCheck={false} value={form.code} placeholder={t('permissions.placeholderCode')} onChange={(e) => patch({ code: e.target.value })} />
+          )}
+        </Field>
+        <Field label={t('common.description')}>
+          {(control) => <Textarea {...control} rows={2} value={form.description} onChange={(e) => patch({ description: e.target.value })} />}
+        </Field>
+      </FormDialog>
 
-      <AlertDialog open={!!deleteId} onOpenChange={open => !open && setDeleteId(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('common.confirmDelete')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('permissions.deleteConfirm')}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction disabled={removing || !canDelete} onClick={handleDelete} className="bg-red-600 hover:bg-red-700">{t('common.delete')}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        confirmation={deleting && {
+          title: t('ui.deletePermission'),
+          description: t('ui.deletePermissionConfirm', { name: deleting.name }),
+          action: t('ui.deletePermission'),
+        }}
+        onClose={() => setDeleting(null)}
+        onConfirm={async () => {
+          await requestJson(`/api/permissions/${deleting?.id}`, { method: 'DELETE' })
+          toast({ title: t('permissions.deleted') })
+          permissions.reload()
+        }}
+      />
     </PageShell>
   )
 }
