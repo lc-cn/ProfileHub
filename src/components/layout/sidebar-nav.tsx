@@ -24,7 +24,7 @@ type SidebarNavProps = {
 
 const groups = [
   { label: 'experience.groupOrg', paths: ['/', '/users', '/organizations/current'] },
-  { label: 'experience.groupApps', paths: ['/applications', '/role-changes'] },
+  { label: 'experience.groupApps', paths: ['/applications', '/access', '/role-changes'] },
   { label: 'experience.groupAccount', paths: ['/profile'] },
   { label: 'experience.groupPlatform', paths: ['/platform', '/system-config'] },
 ]

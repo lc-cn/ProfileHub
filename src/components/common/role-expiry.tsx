@@ -64,3 +64,12 @@ export function ExpiryField({ value, onChange, allowKeep = false, error }: {
     </>
   )
 }
+
+/** 谁在什么时候分配的 */
+export function GrantSource({ role: { createdAt, grantedBy } }: { role: { createdAt: string; grantedBy: { id: string | null; name: string | null } | null } }) {
+  const { t, locale } = useI18n()
+  const time = new Date(createdAt).toLocaleDateString(locale === 'zh' ? 'zh-CN' : 'en-US', { dateStyle: 'medium' })
+  if (!grantedBy) return t('accessQuery.grantedAt', { time })
+  const name = grantedBy.name ?? t(grantedBy.id ? 'roleChanges.deletedAccount' : 'roleChanges.system')
+  return t('accessQuery.grantedBy', { name, time })
+}

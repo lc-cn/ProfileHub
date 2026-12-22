@@ -29,6 +29,10 @@ const POLICY_ERRORS = {
   application_fixed: [400, '功能和权限不能移到其他应用'],
   permission_code_exists: [400, '该应用下权限编码已存在'],
   roles_changed: [409, '对方的角色已发生变化，请刷新后重试'],
+  permission_disabled: [400, '应用已停用该权限，不能再加入角色'],
+  forbidden_manifest_import: [403, '只有组织负责人和管理员能导入权限清单'],
+  manifest_changed: [409, '应用的权限或角色刚刚有变化，请重新查看差异后再导入'],
+  manifest_conflict: [409, '清单与现有内容冲突，请先处理后再导入'],
   permission_code_in_use: [409, '已有角色使用该权限，编码不能修改'],
 } as const satisfies Record<string, readonly [number, string]>
 
@@ -85,8 +89,24 @@ export async function assertMayChangeDefaultRole(tx: Transaction, tenantId: stri
   if (role !== 'owner' && role !== 'admin') throw new RolePolicyError('forbidden_default_role')
 }
 
+/** 导入清单可以改动默认角色和任意业务角色，因此不看普通成员的权限码 */
+export async function assertMayImportManifest(tx: Transaction, tenantId: string, actor: RoleActor) {
+  const role = await tenantRoleOf(tx, tenantId, actor.userId)
+  if (role !== 'owner' && role !== 'admin') throw new RolePolicyError('forbidden_manifest_import')
+}
+
 export type RoleChangeAction = 'granted' | 'expiry_changed' | 'revoked' | 'role_created' | 'role_updated' | 'role_deleted'
-export type RoleChangeDetail = { added?: string[]; removed?: string[]; previousName?: string; isDefault?: boolean; expiresAt?: string | null; expired?: true }
+export type RoleChangeDetail = {
+  added?: string[]
+  removed?: string[]
+  /** 导入清单后停用、恢复的权限，角色本身没有改 */
+  disabled?: string[]
+  restored?: string[]
+  previousName?: string
+  isDefault?: boolean
+  expiresAt?: string | null
+  expired?: true
+}
 
 type LoggedRole = { id: string; name: string; applicationId: string | null; applicationName: string | null }
 

@@ -59,7 +59,7 @@ export type ApplicationGrants = { permissions: string[]; roles: string[]; role_c
 /**
  * 用户在某应用下的权限码，以及在该应用中的角色名和角色编码。不包含其他应用的数据。
  * 没有在该应用单独分配角色的人按应用的默认角色计算；分配过任意角色后，默认角色不再叠加；到期的分配不算。
- * 角色名可能被改名，下游应按 `role_codes` 判断。
+ * 应用停用的权限不返回。角色名可能被改名，下游应按 `role_codes` 判断。
  */
 export async function getApplicationGrants(userId: string, applicationId: string): Promise<ApplicationGrants> {
   const r = await getDb().execute({
@@ -67,7 +67,7 @@ export async function getApplicationGrants(userId: string, applicationId: string
           FROM "Role" r
           JOIN "Application" a ON a."id" = r."applicationId" AND a."tenantId" = r."tenantId"
           LEFT JOIN "RolePermission" rp ON rp."roleId" = r."id"
-          LEFT JOIN "Permission" p ON p."id" = rp."permissionId"
+          LEFT JOIN "Permission" p ON p."id" = rp."permissionId" AND p."disabledAt" IS NULL
             AND p."featureId" IN (SELECT "id" FROM "Feature" WHERE "applicationId" = a."id")
           WHERE r."applicationId" = ? AND CASE
             WHEN EXISTS (SELECT 1 FROM "UserRole" ur JOIN "Role" x ON x."id" = ur."roleId"

@@ -48,6 +48,11 @@ export const TENANT_ROUTE_PERMISSION_AUDIT = [
   { method: 'POST', route: '/api/applications/[id]/assignments', permission: P.USER_UPDATE, governance: 'owner|admin; 控制台角色仅 owner，且只能给成员' },
   { method: 'PUT', route: '/api/applications/[id]/assignments/[userId]', permission: P.USER_UPDATE, governance: 'owner|admin; 控制台角色仅 owner' },
 
+  { method: 'GET', route: '/api/applications/[id]/permission-holders', permission: P.ROLE_READ, governance: '—' },
+  { method: 'POST', route: '/api/applications/[id]/manifest', permission: P.ROLE_UPDATE, governance: 'owner|admin; 控制台应用只读', notes: '只预览差异；另需功能、权限、角色的新建与修改权限' },
+  { method: 'PUT', route: '/api/applications/[id]/manifest', permission: P.ROLE_UPDATE, governance: 'owner|admin; 控制台应用只读', notes: '按预览过的差异导入；权限要求同上' },
+  { method: 'GET', route: '/api/users/[id]/access', permission: P.ROLE_READ, governance: '—', notes: '另需 user:read' },
+
   { method: 'GET', route: '/api/system-config', permission: P.SYSTEM_CONFIG_READ, governance: '—' },
   { method: 'PUT', route: '/api/system-config', permission: P.SYSTEM_CONFIG_UPDATE, governance: '平台管理员' },
 
