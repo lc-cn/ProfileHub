@@ -27,7 +27,8 @@ export async function GET() {
       scopes_supported: ['openid', 'profile', 'email', 'offline_access', 'permissions'],
       token_endpoint_auth_methods_supported: ['client_secret_post', 'client_secret_basic', 'none'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
-      claims_supported: ['sub', 'iss', 'aud', 'exp', 'iat', 'email', 'email_verified', 'name', 'picture', 'nonce', 'permissions', 'roles'],
+      prompt_values_supported: ['none', 'login', 'consent'],
+      claims_supported: ['sub', 'iss', 'aud', 'exp', 'iat', 'auth_time', 'email', 'email_verified', 'name', 'picture', 'nonce', 'permissions', 'roles'],
     }
 
     return NextResponse.json(meta, { headers: { 'Cache-Control': 'public, max-age=300' } })

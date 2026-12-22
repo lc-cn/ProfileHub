@@ -567,6 +567,7 @@ export const en: Messages = {
   },
   login: {
     title: 'Sign in',
+    reauth: 'To protect your account, the app asks you to sign in again before continuing.',
     orDivider: 'Or',
     subtitle: 'Sign in with your registered email and password',
     email: 'Email',

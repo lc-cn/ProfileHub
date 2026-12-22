@@ -18,6 +18,7 @@ export async function buildSessionJwtClaims(userId: string): Promise<Record<stri
     tenantPermissionCodes: claims.tenantPermissionCodes,
     isPlatformAdmin: claims.isPlatformAdmin,
     credentialVersion,
+    authTime: Math.floor(Date.now() / 1000),
   }
 }
 

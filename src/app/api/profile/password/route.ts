@@ -27,12 +27,13 @@ export async function PUT(request: NextRequest) {
     if (r.error === 'invalid_current') return NextResponse.json({ error: '当前密码不正确' }, { status: 400 })
 
     // 其他设备的会话已随改密失效；为当前会话换发新凭据，避免本人被登出
-    const { currentTenantId, tenantRole, tenantPermissionCodes } = gate.session
+    const { currentTenantId, tenantRole, tenantPermissionCodes, authTime } = gate.session
     const claims = await buildSessionJwtClaims(userId)
     const res = NextResponse.json({ ok: true })
     await setSessionTokenOnResponse(
       res,
-      { ...claims, currentTenantId, tenantRole, tenantPermissionCodes },
+      // 改密不等于重新登录（首次设置密码时并未验证身份），登录时间保持不变
+      { ...claims, currentTenantId, tenantRole, tenantPermissionCodes, authTime },
       { secure: sessionCookieSecure(request), maxAgeSec: SESSION_MAX_AGE }
     )
     return res

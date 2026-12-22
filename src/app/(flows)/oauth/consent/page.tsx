@@ -30,6 +30,10 @@ export default async function OAuthConsentPage({ searchParams }: { searchParams:
   if (codeChallenge) fields.code_challenge = codeChallenge
   if (codeChallengeMethod) fields.code_challenge_method = codeChallengeMethod
   if (nonce) fields.nonce = nonce
+  for (const key of ['prompt', 'max_age', 'login_after']) {
+    const value = sp.get(key)
+    if (value) fields[key] = value
+  }
   const links: { href: string; kind: 'home' | 'privacy' | 'terms' }[] = []
   if (row?.clientUri) links.push({ href: row.clientUri, kind: 'home' })
   if (row?.policyUri) links.push({ href: row.policyUri, kind: 'privacy' })

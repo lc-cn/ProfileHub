@@ -5,6 +5,7 @@ import { readOAuthForm } from '@/lib/oauth2/request'
 import { getServerAuthSession } from '@/lib/session'
 import { clampAuthorizationCodeTtlMinutes, insertAuthorizationCode } from '@/lib/oauth2/store'
 import { tokenIssuanceDenied } from '@/lib/oauth2/client-access'
+import { reauthLoginUrl, reauthRequired } from '@/lib/oauth2/reauth'
 import { oauthErrRedirect, validateAuthorizeSearchParams } from '@/lib/oauth2/validate-authorize'
 
 /**
@@ -29,6 +30,9 @@ export async function POST(req: NextRequest) {
     'code_challenge',
     'code_challenge_method',
     'nonce',
+    'prompt',
+    'max_age',
+    'login_after',
   ] as const) {
     const v = body.get(key)
     if (v != null) sp.set(key, v)
@@ -37,7 +41,7 @@ export async function POST(req: NextRequest) {
   const validated = await validateAuthorizeSearchParams(sp)
   if (!validated.ok) return validated.response
 
-  const { client, redirectUri, scope, state, codeChallenge, codeChallengeMethod, nonce } = validated.data
+  const { client, redirectUri, scope, state, codeChallenge, codeChallengeMethod, nonce, reauth } = validated.data
 
   const session = await getServerAuthSession()
   if (!session?.user?.id) {
@@ -53,6 +57,10 @@ export async function POST(req: NextRequest) {
 
   if (action !== 'approve') {
     return NextResponse.json({ error: 'invalid_request', error_description: '无效 action' }, { status: 400 })
+  }
+
+  if (reauthRequired(reauth, session.authTime)) {
+    return NextResponse.redirect(reauthLoginUrl(new URL(getOAuthIssuer()).origin, sp.toString()), 303)
   }
 
   const denied = await tokenIssuanceDenied(client, session.user.id)
@@ -71,6 +79,7 @@ export async function POST(req: NextRequest) {
     codeChallenge,
     codeChallengeMethod,
     nonce,
+    authTime: session.authTime ?? null,
   })
 
   const ok = new URL(redirectUri)

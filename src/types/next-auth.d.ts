@@ -14,6 +14,8 @@ declare module 'next-auth' {
     /** 有 `currentTenantId` 时：该租户下生效的 permission code；无租户时为 `null`。 */
     tenantPermissionCodes?: string[] | null
     mfaPending?: boolean
+    /** 最近一次完成登录的时间（Unix 秒）；升级前签发的会话没有 */
+    authTime?: number
   }
 }
 
@@ -30,5 +32,6 @@ declare module 'next-auth/jwt' {
     mfaPending?: boolean
     mfaDeadline?: number
     credentialVersion?: number
+    authTime?: number
   }
 }

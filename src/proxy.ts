@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { auth } from '@/auth'
+import { authorizeCallbackPath } from '@/lib/oauth2/reauth'
 
 /** 需要当前租户上下文的页面与 API（业务读写区域） */
 function pathNeedsTenant(pathname: string): boolean {
@@ -7,6 +8,8 @@ function pathNeedsTenant(pathname: string): boolean {
     if (pathname.startsWith('/api/auth')) return false
     if (pathname === '/api/oauth/consent') return false
     if (pathname.startsWith('/api/profile')) return false
+    // 账号安全设置只涉及本人，与组织无关；各接口自行校验会话与归属
+    if (pathname.startsWith('/api/webauthn/') || pathname.startsWith('/api/security/')) return false
     if (pathname.startsWith('/api/platform')) return false
     if (pathname.startsWith('/api/invitations')) return false
     if (pathname === '/api/tenants' || pathname.startsWith('/api/tenants/')) return false
@@ -15,6 +18,7 @@ function pathNeedsTenant(pathname: string): boolean {
   }
   if (
     pathname === '/login' ||
+    pathname === '/mfa' ||
     pathname.startsWith('/docs') ||
     pathname.startsWith('/.well-known') ||
     pathname.startsWith('/oauth/')
@@ -69,7 +73,8 @@ const withAuth = auth((req) => {
   if (pathname.startsWith('/.well-known') || pathname === '/api/health') {
     return NextResponse.next()
   }
-  if (pathname.startsWith('/docs')) {
+  // 恢复页面供无法完成登录的用户使用，由邮件链接中的一次性凭据保护
+  if (pathname.startsWith('/docs') || pathname === '/recover/mfa') {
     return NextResponse.next()
   }
   if (
@@ -89,11 +94,15 @@ const withAuth = auth((req) => {
   if (!token?.user && !isLogin) {
     const url = req.nextUrl.clone()
     url.pathname = '/login'
-    url.searchParams.set('callbackUrl', pathname + req.nextUrl.search)
+    url.search = ''
+    url.searchParams.set('callbackUrl', pathname === '/oauth/authorize'
+      ? authorizeCallbackPath(req.nextUrl.search)
+      : pathname + req.nextUrl.search)
     return NextResponse.redirect(url)
   }
 
-  if (token?.user && isLogin) {
+  // 下游要求重新登录时，已登录的用户也要看到登录页
+  if (token?.user && isLogin && req.nextUrl.searchParams.get('reauth') !== '1') {
     const rawCb = req.nextUrl.searchParams.get('callbackUrl')
     const path = safeConsoleCallbackPath(req, rawCb)
     return NextResponse.redirect(new URL(path, req.nextUrl.origin))

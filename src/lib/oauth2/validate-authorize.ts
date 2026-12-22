@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getOAuthIssuer } from '@/lib/oauth2/issuer'
+import { parseReauthRequest, type ReauthRequest } from '@/lib/oauth2/reauth'
 import { oauthAuthorizeRedirectUriAllowlist } from '@/lib/oauth2/redirect-allowlist-env'
 import {
   clientAllowsGrant,
@@ -30,6 +31,7 @@ export type AuthorizeValidated = {
   codeChallenge: string | null
   codeChallengeMethod: string | null
   nonce: string | null
+  reauth: ReauthRequest
 }
 
 /**
@@ -120,8 +122,12 @@ export async function validateAuthorizeSearchParams(sp: URLSearchParams): Promis
   if (prompt === 'none') {
     return { ok: false, response: oauthErrRedirect(redirectUri, 'consent_required', '需要交互确认授权', state) }
   }
-  if (prompt && prompt !== 'consent') {
-    return { ok: false, response: oauthErrRedirect(redirectUri, 'invalid_request', '目前仅支持 consent / none prompt', state) }
+  if (prompt && !prompt.split(/\s+/).every((p) => p === 'consent' || p === 'login')) {
+    return { ok: false, response: oauthErrRedirect(redirectUri, 'invalid_request', '目前仅支持 login / consent / none prompt', state) }
+  }
+  const reauth = parseReauthRequest(sp)
+  if (!reauth) {
+    return { ok: false, response: oauthErrRedirect(redirectUri, 'invalid_request', 'max_age 须为非负整数秒', state) }
   }
   const pub = isPublicClient(client)
   if ((codeChallenge && !/^[A-Za-z0-9_-]{43}$/.test(codeChallenge)) || (codeChallengeMethod && !codeChallenge)) {
@@ -157,6 +163,7 @@ export async function validateAuthorizeSearchParams(sp: URLSearchParams): Promis
       codeChallenge: codeChallenge || null,
       codeChallengeMethod: codeChallengeMethod || null,
       nonce,
+      reauth,
     },
   }
 }

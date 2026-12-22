@@ -101,7 +101,7 @@ export function LoginForm() {
   return (
     <AuthFrame
       title={t('login.title')}
-      description={t('nav.tagline')}
+      description={t(searchParams.get('reauth') === '1' ? 'login.reauth' : 'nav.tagline')}
       footer={
         <Link href="/docs" data-tone="coral" className="soft-card app-card-link flex items-center gap-4 p-4">
           <span className="app-tone-tile size-10"><BookOpen className="size-5" aria-hidden /></span>
