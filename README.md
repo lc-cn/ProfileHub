@@ -4,7 +4,7 @@
 
 ProfileHub 是可自行部署的身份与权限管理平台。你可以集中维护用户、组织、角色和应用，并通过 OAuth 2.0 / OpenID Connect 授权码流程，让业务网站接入同一套账号体系。
 
-[客户端接入](docs/oauth-better-auth.md) · [权限模型](docs/governance-matrix.md) · [界面规范](docs/ui-guidelines.md) · [Issues](https://github.com/lc-cn/ProfileHub/issues) · [Apache-2.0](LICENSE)
+[客户端接入](docs/oauth-better-auth.md) · [权限模型](docs/governance-matrix.md) · [界面规范](docs/ui-guidelines.md) · [后台布局](docs/console-patterns.md) · [Issues](https://github.com/lc-cn/ProfileHub/issues) · [Apache-2.0](LICENSE)
 
 ## 能做什么
 

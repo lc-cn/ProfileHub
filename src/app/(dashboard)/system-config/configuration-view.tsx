@@ -25,6 +25,6 @@ export function ConfigurationView({ issuer, issuerSource, sessionDays, totpIssue
         <p className="text-xs text-muted-foreground">{zh ? '配置来源：' : 'Source: '}<code>{row.source}</code></p>
       </section>)}
     </div>
-    <p className="text-sm text-muted-foreground">{zh ? '应用的回调地址、访问范围和客户端凭据，请在应用接入中配置。' : 'Configure application callbacks, scopes, and credentials under Applications.'} <Link href="/applications" className="font-medium text-primary underline underline-offset-4">{zh ? '应用接入' : 'Applications'}</Link></p>
+    <p className="text-sm text-muted-foreground">{zh ? '应用的回调地址、访问范围和客户端凭据，请在应用详情的“接入参数”中配置。' : 'Configure application callbacks, scopes, and credentials under Applications.'} <Link href="/applications" className="font-medium text-primary underline underline-offset-4">{zh ? '前往应用' : 'Applications'}</Link></p>
   </PageShell>
 }

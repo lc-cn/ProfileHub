@@ -2,14 +2,13 @@
 
 import { useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
-import Link from 'next/link'
-import { ChevronRight, KeyRound } from 'lucide-react'
+import { KeyRound } from 'lucide-react'
 import { CopyButton } from '@/components/common/copy-button'
 import { Field, PasswordInput, type ControlProps } from '@/components/common/field'
 import { FormAlert, useFocusFirstInvalid } from '@/components/common/form-dialog'
 import { NativeSelect } from '@/components/common/native-select'
 import { ConnectionDetails } from '@/components/oauth/connection-details'
-import { PageHeader, PageShell } from '@/components/layout/page-shell'
+import { UnsavedGuard } from '@/components/common/unsaved-guard'
 import { useManagementAccess } from '@/components/tenant/management-access'
 import { Button } from '@/components/ui/button'
 import { CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -87,9 +86,11 @@ export function ApplicationIdpFormPage({ applicationId, issuer, applicationName,
   const { toast } = useToast()
   const errorText = useErrorText()
   const router = useRouter()
-  const [form, setForm] = useState<OAuth2ClientFormState>(() =>
+  const [base, setBase] = useState<OAuth2ClientFormState>(() =>
     initialRow ? formStateFromDto(initialRow) : { ...defaultFormState(), name: applicationName }
   )
+  const [form, setForm] = useState(base)
+  const dirty = JSON.stringify(form) !== JSON.stringify(base)
   const [newSecret, setNewSecret] = useState('')
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<Errors>({})
@@ -171,7 +172,9 @@ export function ApplicationIdpFormPage({ applicationId, issuer, applicationName,
       })
       toast({ title: t(mode === 'edit' ? 'oauth2Clients.updated' : 'oauth2Clients.created') })
       setNewSecret(data.clientSecret ?? '')
-      setForm((prev) => ({ ...prev, clientSecret: '', regenerateSecret: false }))
+      const saved = { ...form, clientSecret: '', regenerateSecret: false, secretGraceHours: 0 }
+      setForm(saved)
+      setBase(saved)
       router.refresh()
     } catch (failure) {
       setError(errorText(failure))
@@ -205,16 +208,8 @@ export function ApplicationIdpFormPage({ applicationId, issuer, applicationName,
   )
 
   return (
-    <PageShell className="[&>*]:w-full [&>*]:max-w-5xl">
-      <div className="space-y-4">
-        <nav aria-label={t('ui.breadcrumb')} className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
-          <Link href="/applications" className="shrink-0 rounded hover:text-foreground">{t('applications.title')}</Link>
-          <ChevronRight className="size-4 shrink-0" aria-hidden />
-          <span className="truncate text-foreground" aria-current="page">{applicationName}</span>
-        </nav>
-        <PageHeader title={initialRow?.name ?? t('applications.idpCreateTitle')} description={t('applications.idpSubtitle')} />
-      </div>
-
+    <div className="w-full max-w-5xl space-y-6">
+      <UnsavedGuard dirty={dirty} />
       {canWrite ? null : <p role="status" className="rounded-xl bg-muted px-4 py-3 text-sm">{t('experience.readOnly')}</p>}
 
       {newSecret ? (
@@ -377,13 +372,25 @@ export function ApplicationIdpFormPage({ applicationId, issuer, applicationName,
             <div className="glass glass-strong sticky bottom-4 z-10 mt-6 space-y-3 rounded-2xl p-3 sm:px-4">
               <FormAlert>{error || (errorCount > 0 ? t('ui.unsavedFields', { count: errorCount }) : '')}</FormAlert>
               <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
-                <Button asChild variant="outline"><Link href="/applications">{t('common.cancel')}</Link></Button>
-                <Button type="submit" loading={busy} disabled={Boolean(newSecret)}>{busy ? t('experience.saving') : t('common.save')}</Button>
+                <p role="status" className="col-span-2 text-[0.8125rem] text-muted-foreground sm:mr-auto sm:self-center">{dirty && !busy ? t('console.unsaved') : ''}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!dirty || busy}
+                  onClick={() => {
+                    setForm(base)
+                    setErrors({})
+                    setError('')
+                  }}
+                >
+                  {t('console.discard')}
+                </Button>
+                <Button type="submit" loading={busy} disabled={Boolean(newSecret) || (mode === 'edit' && !dirty)}>{busy ? t('experience.saving') : t('common.save')}</Button>
               </div>
             </div>
           ) : null}
         </form>
       </div>
-    </PageShell>
+    </div>
   )
 }
