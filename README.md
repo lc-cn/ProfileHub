@@ -81,6 +81,18 @@ pnpm start
 
 在管理界面为业务应用登记客户端与完整回调地址。业务网站只持有自己的客户端凭据，通过 JWKS 获取公钥，不持有 ProfileHub 的 RSA 私钥。
 
+监控可探测 `/api/health`：数据库结构和签名密钥都可用时返回 200，否则返回 503。
+
+### 升级到包含迁移 010 的版本
+
+先备份数据库并执行迁移，再部署新代码；迁移只新增列，旧代码可继续运行。
+
+```bash
+pnpm run db:apply-sql sql/migrations/010_multi_project.sql
+pnpm run tenants:bootstrap           # 预览缺少控制台权限的组织
+pnpm run tenants:bootstrap --apply   # 为这些组织的 owner 补齐权限
+```
+
 部署后可通过 `/docs` 和 `/docs/oauth2` 查看无需登录的接入文档。
 
 ## 协议范围
@@ -89,7 +101,7 @@ pnpm start
 - OIDC 必须配置 RSA，缺失或无效时不会降级为未验证的身份流程。
 - 吊销针对 Refresh Token；已签发的 JWT Access Token 不支持即时吊销。
 - RP 发起退出会清理本应用与 IdP 的对应会话流程，不提供所有业务网站的全局单点退出。
-- 当前采用单个 RSA 签名密钥，尚无自动轮换及旧公钥重叠窗口。
+- RSA 签名密钥支持新旧公钥并存，可手动平滑更换；不会自动轮换。
 - 尚未实现动态客户端注册、`client_credentials`、设备授权、`private_key_jwt` 或 SAML，也不宣称通过 OIDC 一致性认证。
 
 完整行为、兼容性验证及限制见 [OAuth / Better Auth 文档](docs/oauth-better-auth.md)。
@@ -104,6 +116,7 @@ pnpm start
 | `pnpm lint` | ESLint 检查 |
 | `pnpm test` | 单元与协议测试 |
 | `pnpm test:oauth` | OAuth 服务端测试 |
+| `pnpm tenants:bootstrap` | 为已有组织补齐控制台权限（默认仅预览） |
 
 核心代码位于 `src/lib/oauth2/`（协议）、`src/lib/data-access.ts`（数据访问）和 `src/app/`（页面与接口）；数据库结构与增量迁移位于 `sql/`。
 

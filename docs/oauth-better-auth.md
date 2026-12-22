@@ -9,11 +9,11 @@
 - 配置强随机 `NEXTAUTH_SECRET`，用于控制台会话及短期登出回调票据。所有实例保持一致。
 - 此次不增加数据库表；复用现有 `OAuth2RefreshToken.replacedById`。旧库须已应用 migration 003 或当前 schema。
 - 原 HS256 ID Token 不再继续签发，也不能作为新的 logout hint。升级后客户端应重新登录。
-- RSA 目前使用单个签名密钥；更换密钥没有旧公钥重叠窗口，须协调客户端缓存及有效 Token 生命周期。
+- 签名密钥可以平滑更换，步骤见 [更换签名密钥](#更换签名密钥)。
 
 在控制台的应用配置中创建机密客户端，登记业务网站的完整回调地址：
 
-`https://app.example.com/api/auth/callback/rbac`
+`https://app.example.com/api/auth/callback/profilehub`
 
 允许 `openid profile email`，需要刷新时再允许 `offline_access` 并启用 refresh_token grant。登记所需登出回调，例如 `https://app.example.com/login`。
 
@@ -36,7 +36,7 @@ node scripts/generate-oauth-key.mjs /private/tmp/idp-keys.env
 - **本地**：Next.js 启动时读取 `.env.local`，修改后重启 IdP。
 - **部署**：将该文件中 `OAUTH_RSA_PRIVATE_KEY_B64=` 后的整行值复制到 IdP 部署项目的同名服务端环境变量，再重新部署。不要带变量名前缀或额外引号。生产环境应单独生成并保存一把密钥，不复用测试密钥。
 - **客户端 l2cl**：不配置 RSA 私钥，也不需要手动复制公钥。它从 Discovery 的 `jwks_uri` 自动获取公钥进行验签。
-- **两个 Secret 不同**：`NEXTAUTH_SECRET` 保护 IdP 会话；`RBAC_CLIENT_SECRET` 是控制台给 l2cl 注册的客户端密钥；二者均不是 RSA 私钥。
+- **两个 Secret 不同**：`NEXTAUTH_SECRET` 保护 IdP 会话；`PROFILEHUB_CLIENT_SECRET` 是控制台给 l2cl 注册的客户端密钥；二者均不是 RSA 私钥。
 
 启动 IdP 后验证以下公开端点：
 
@@ -47,9 +47,37 @@ curl --fail http://localhost:3000/.well-known/jwks.json
 
 第一项应包含 `jwks_uri` 和 RS256，第二项应包含 RSA 公钥的 `n`、`e`、`kid`；不会包含私钥参数 `d`。
 
+### 更换签名密钥
+
+JWKS 响应允许缓存 1 小时，因此先发布新公钥，再切换签名：
+
+1. 生成新密钥到单独文件：`node scripts/generate-oauth-key.mjs /private/tmp/idp-keys-new.env`。
+2. 保持当前私钥不变，设置 `OAUTH_RSA_EXTRA_KEYS=[{"kid":"oauth-rsa-2","key":"<新密钥的 Base64>"}]` 并部署，等待 1 小时以上，让下游缓存到新公钥。`key` 可以只放公钥。
+3. 把 `OAUTH_RSA_PRIVATE_KEY_B64` 换成新私钥，设置 `OAUTH_RSA_KID=oauth-rsa-2`，并把 `OAUTH_RSA_EXTRA_KEYS` 改为旧密钥（`kid` 用 `oauth-rsa-1`），再部署。
+4. 等最长的访问令牌有效期过去（上限 24 小时）后，删除 `OAUTH_RSA_EXTRA_KEYS`。
+
+新旧密钥使用相同 `kid` 时服务会报错，避免下游用错公钥。JWKS 只发布公钥。下游应按 `kid` 从 JWKS 取公钥，不要写死。
+
+## 接入多个项目
+
+每个项目建一个应用和一个独立客户端，不要共用凭据。接入配置页提供以下选项：
+
+| 选项 | 行为 |
+| --- | --- |
+| 谁可以登录 | 默认所有 ProfileHub 用户。设为“仅本组织成员”后，其他用户授权时回跳 `error=access_denied`；成员被移出后，下一次刷新返回 `invalid_grant`。 |
+| 启用 / 停用应用 | 停用后立即停止授权、换令牌和刷新，UserInfo 与自省也不再接受已签发的令牌。重新启用后，未过期的刷新令牌可继续使用。已签发的 JWT 若由下游自行验签，仍有效到过期。 |
+| `permissions` scope | 可选。UserInfo 和自省返回 `permissions`（用户在**本应用**下的权限码）与 `roles`（授予这些权限的角色名）。不写入 ID Token，重新读取 UserInfo 即得到最新值。 |
+| 更换 Secret | 可让旧 Secret 继续有效 24 小时或 7 天，便于不停机切换。Secret 已泄露时选择立即失效。 |
+
+- 用 `(iss, sub)` 作为用户的唯一标识。`sub` 是稳定的 ProfileHub 用户 ID；邮箱可能变更，且 `email_verified` 为 false 时不能当作已验证。
+- 回调地址须为 https，本机地址可用 http，原生应用可用 `com.example.app:/callback` 形式的私有协议；不支持通配符和 `#`。
+- `OIDC_EXTRA_REDIRECT_URIS`、`OIDC_EXTRA_POST_LOGOUT_REDIRECT_URIS` 中的条目请写成 `client_id|uri`，只对该客户端生效。不带前缀的旧写法对所有客户端生效，接入多个项目时应避免使用。
+- 浏览器内的公开客户端（PKCE）可以跨域访问 Discovery、JWKS、Token、UserInfo 和 Revoke 端点。
+- 同一客户端从同一地址连续认证失败 30 次后，Token 等端点返回 429 和 `Retry-After`，最长 10 分钟。
+
 ## 与 lc-cn/AccessHub 联调
 
-本机目录为 `/Users/liuchunlang/l2cl`，已安装 Better Auth 1.7.4。新增 `lib/rbac-oauth.ts`，只有三项 RBAC 环境变量完整配置后才注册 provider 并显示“使用统一账号登录”。GitHub / 爱发电保持原配置；账号仍禁止隐式合并，不会按同邮箱自动链接旧账号。
+本机目录为 `/path/to/AccessHub`，已安装 Better Auth 1.7.4。新增 `lib/profilehub-oauth.ts`，只有三项 PROFILEHUB 环境变量完整配置后才注册 provider 并显示“使用 ProfileHub 登录”。GitHub / 爱发电保持原配置；账号仍禁止隐式合并，不会按同邮箱自动链接旧账号。
 
 建议本地端口如下：
 
@@ -63,7 +91,7 @@ IdP 另需自己的测试 Turso 数据库连接和 `NEXTAUTH_SECRET`；本次生
 
 在 IdP 控制台给 l2cl 创建机密客户端：
 
-- redirect URI：`http://localhost:3001/api/auth/callback/rbac`
+- redirect URI：`http://localhost:3001/api/auth/callback/profilehub`
 - post-logout redirect URI：`http://localhost:3001/login`
 - scopes：`openid profile email offline_access`
 - grants：authorization_code 和 refresh_token
@@ -72,9 +100,9 @@ IdP 另需自己的测试 Turso 数据库连接和 `NEXTAUTH_SECRET`；本次生
 
 ```dotenv
 BETTER_AUTH_URL=http://localhost:3001
-RBAC_ISSUER_URL=http://localhost:3000
-RBAC_CLIENT_ID=控制台生成的client_id
-RBAC_CLIENT_SECRET=控制台一次性展示的client_secret
+PROFILEHUB_ISSUER_URL=http://localhost:3000
+PROFILEHUB_CLIENT_ID=控制台生成的client_id
+PROFILEHUB_CLIENT_SECRET=控制台一次性展示的client_secret
 ```
 
 先启动 IdP 并确认 Discovery 正常，再启动/重启 l2cl；Better Auth 在初始化时执行 Discovery。浏览器进入 l2cl `/login`，选择统一账号，完成 IdP 登录及同意后返回。退出登录会进入 IdP 确认页，然后返回 l2cl `/login`。
@@ -82,10 +110,10 @@ RBAC_CLIENT_SECRET=控制台一次性展示的client_secret
 可重复执行隔离协议联调（在 ProfileHub 中）：
 
 ```bash
-L2CL_PATH=/Users/liuchunlang/l2cl pnpm run test:oauth
+L2CL_PATH=/path/to/AccessHub pnpm run test:oauth
 ```
 
-联调加载 l2cl 实际安装的 Better Auth 和 `lib/rbac-oauth.ts` 配置，覆盖 Discovery → PKCE/nonce → 同意 → JWKS 验签 → 创建会话 → 刷新 → RP 登出。测试使用临时 LibSQL 和 Better Auth 内存适配器，HTTP fetch 转发到真实 IdP Route Handler；不连接外部服务，不使用两边生产数据库。该测试不覆盖浏览器渲染、网络代理、l2cl PostgreSQL hook 或实际部署 Cookie 行为。
+联调加载 l2cl 实际安装的 Better Auth 和 `lib/profilehub-oauth.ts` 配置，覆盖 Discovery → PKCE/nonce → 同意 → JWKS 验签 → 创建会话 → 刷新 → RP 登出。测试使用临时 LibSQL 和 Better Auth 内存适配器，HTTP fetch 转发到真实 IdP Route Handler；不连接外部服务，不使用两边生产数据库。该测试不覆盖浏览器渲染、网络代理、l2cl PostgreSQL hook 或实际部署 Cookie 行为。
 
 Better Auth 1.7.4 的 `/refresh-token` 使用账号记录的 `accountId`，不是 `providerId`。联调已按安装版本验证。
 
@@ -103,9 +131,9 @@ export const auth = betterAuth({
   plugins: [
     genericOAuth({
       config: [{
-        providerId: 'rbac',
-        clientId: process.env.RBAC_CLIENT_ID!,
-        clientSecret: process.env.RBAC_CLIENT_SECRET!,
+        providerId: 'profilehub',
+        clientId: process.env.PROFILEHUB_CLIENT_ID!,
+        clientSecret: process.env.PROFILEHUB_CLIENT_SECRET!,
         discoveryUrl: 'https://idp.example.com/.well-known/openid-configuration',
         requireIdTokenVerification: true,
         pkce: true,

@@ -198,7 +198,13 @@ export default async function OAuth2DocsPage() {
               <Code>code_challenge_method=S256</Code>）；换 token 时必须提交 <Code>code_verifier</Code>。
             </li>
             <li>
-              <strong className="text-foreground">Scope</strong>：在控制台勾选允许的 scope；若需 <Code>refresh_token</Code>，须同时勾选允许 refresh 授权，并在授权请求中包含 <Code>offline_access</Code>（且该 scope 在白名单内）。
+              <strong className="text-foreground">Scope</strong>：在控制台勾选允许的 scope；若需 <Code>refresh_token</Code>，须同时勾选允许 refresh 授权，并在授权请求中包含 <Code>offline_access</Code>（且该 scope 在白名单内）。勾选 <Code>permissions</Code> 后，应用可以读取用户在本应用下的角色与权限码。
+            </li>
+            <li>
+              <strong className="text-foreground">谁可以登录</strong>：默认所有 ProfileHub 用户；设为“仅本组织成员”后，其他用户会带着 <Code>error=access_denied</Code> 回到回调地址。停用应用会立即停止授权、换令牌与刷新。
+            </li>
+            <li>
+              <strong className="text-foreground">更换密钥</strong>：可让旧密钥继续有效 24 小时或 7 天，便于不停机切换。
             </li>
             <li>
               <strong className="text-foreground">令牌生命周期</strong>：访问令牌 TTL、刷新令牌天数、授权码有效期等可在客户端维度配置（实现中带上下限钳制）。
@@ -389,7 +395,7 @@ export default async function OAuth2DocsPage() {
               请求头：<Code>Authorization: Bearer {'{access_token}'}</Code>
             </li>
             <li>
-              响应为 JSON，至少包含 <Code>sub</Code>；在 access token 的 scope 包含 <Code>email</Code> / <Code>profile</Code> 时返回对应声明（如 <Code>email</Code>、<Code>name</Code>、<Code>picture</Code>）。
+              响应为 JSON，至少包含 <Code>sub</Code>；在 access token 的 scope 包含 <Code>email</Code> / <Code>profile</Code> 时返回对应声明（如 <Code>email</Code>、<Code>name</Code>、<Code>picture</Code>）。包含 <Code>permissions</Code> 时返回 <Code>permissions</Code> 与 <Code>roles</Code> 两个字符串数组，只含本应用的数据；权限调整后重新请求即可得到最新值。
             </li>
             <li>
               令牌无效或校验失败时返回 <Code>401</Code>，JSON 形如 <Code>{'{"error":"invalid_token"}'}</Code>。
