@@ -5,9 +5,7 @@ import { useSession } from 'next-auth/react'
 import { ChevronRight, CircleCheck } from 'lucide-react'
 import { PageShell, PageHeader } from '@/components/layout/page-shell'
 import { sectionForPath } from '@/components/layout/nav-config'
-import { useManagementAccess } from '@/components/tenant/management-access'
 import { useI18n } from '@/i18n/context'
-import { PermissionCodes } from '@/lib/permission-codes'
 import { SIDEBAR_NAV_ACCESS, sidebarTenantLinkVisible } from '@/lib/tenant-dashboard-nav-permissions'
 
 export function DashboardView({ tenantName, userCount, roleCount, appCount, appsWithoutLogin, pendingInvitations, ownerTransfer }: {
@@ -21,7 +19,6 @@ export function DashboardView({ tenantName, userCount, roleCount, appCount, apps
 }) {
   const { t } = useI18n()
   const { data: session } = useSession()
-  const { can } = useManagementAccess()
   const visible = (href: string) => {
     const row = SIDEBAR_NAV_ACCESS.find((item) => item.href === href.split('?')[0])
     return row !== undefined && sidebarTenantLinkVisible(row, session)
@@ -30,13 +27,13 @@ export function DashboardView({ tenantName, userCount, roleCount, appCount, apps
   const attention = [
     { show: ownerTransfer, href: '/organizations/current', title: t('console.todoTransfer'), description: t('console.todoTransferDesc') },
     {
-      show: appsWithoutLogin > 0 && can(PermissionCodes.APPLICATION_READ) && can(PermissionCodes.OAUTH_CLIENT_READ),
+      show: appsWithoutLogin > 0,
       href: '/applications?login=none',
       title: t('console.todoLogin', { count: appsWithoutLogin }),
       description: t('console.todoLoginDesc'),
     },
     {
-      show: pendingInvitations > 0 && can(PermissionCodes.USER_READ),
+      show: pendingInvitations > 0,
       href: '/users?tab=invitations&status=pending',
       title: t('console.todoInvites', { count: pendingInvitations }),
       description: t('console.todoInvitesDesc'),
