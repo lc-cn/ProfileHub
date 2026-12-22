@@ -20,6 +20,9 @@ export function mailConfigured(): boolean {
   return smtpConfig() !== null
 }
 
+/** 邮件服务器拒绝或连接失败；接口据此告诉用户邮件没有发出 */
+export class MailSendError extends Error {}
+
 /** 等待发送完成再返回：无服务器环境在响应后可能立即冻结。 */
 export async function sendMail(to: string, subject: string, lines: string[]): Promise<void> {
   const config = smtpConfig()
@@ -37,6 +40,8 @@ export async function sendMail(to: string, subject: string, lines: string[]): Pr
   })
   try {
     await transport.sendMail({ from: config.from, to: { name: '', address: to }, subject, text: lines.join('\n\n') })
+  } catch (cause) {
+    throw new MailSendError('邮件发送失败', { cause })
   } finally {
     transport.close()
   }

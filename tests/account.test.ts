@@ -18,11 +18,17 @@ type TestSession = { user: { id: string; email?: string }; authTime?: number; mf
 let session: TestSession = null
 let mails: { to: string; subject: string; text: string }[] = []
 let mailOn = true
+let mailFails = false
+class MailSendError extends Error {}
 mock.module('../src/lib/run-after.ts', { namedExports: { runAfter: () => {} } })
 mock.module('../src/auth.ts', { namedExports: { auth: async () => session } })
 mock.module('../src/lib/mailer.ts', { namedExports: {
+  MailSendError,
   mailConfigured: () => mailOn,
-  sendMail: async (to: string, subject: string, lines: string[]) => { mails.push({ to, subject, text: lines.join('\n') }) },
+  sendMail: async (to: string, subject: string, lines: string[]) => {
+    if (mailFails) throw new MailSendError()
+    mails.push({ to, subject, text: lines.join('\n') })
+  },
 } })
 
 const start = await import('../src/app/api/auth/register/start/route.ts')
@@ -83,6 +89,7 @@ beforeEach(async () => {
   session = null
   mails = []
   mailOn = true
+  mailFails = false
   Object.assign(process.env, { GITHUB_CLIENT_ID: 'gh-client', GITHUB_CLIENT_SECRET: 'gh-secret' })
   delete process.env.REGISTRATION_OPEN
   delete process.env.ALLOW_SELF_SERVICE_TENANT_CREATE
@@ -182,6 +189,22 @@ test('two-step recovery sends a link, or says it cannot', async () => {
   process.env.MFA_RECOVERY_LOG_ONLY = '0'
   assert.equal((await recoveryRequest.POST(req('POST'))).status, 503)
   delete process.env.MFA_RECOVERY_LOG_ONLY
+})
+
+test('a mail that could not be sent is reported, without revealing who has an account', async () => {
+  mailFails = true
+  const failures: Response[] = [
+    await start.POST(req('POST', { email: 'fresh@example.test' })),
+    await start.POST(req('POST', { email: 'alice@example.test' })),
+  ]
+  as('alice', { authTime: now() })
+  failures.push(await emailRequest.POST(req('POST')))
+  failures.push(await profile.PATCH(req('PATCH', { name: 'Alice', email: 'next@example.test', password: 'alice-password' })))
+  await security.upsertUserMfaRow('alice', { mfaEnabled: true })
+  as('alice', { mfaPending: true })
+  failures.push(await recoveryRequest.POST(req('POST')))
+  for (const res of failures) assert.deepEqual([res.status, (await res.json()).error], [500, '邮件发送失败，请稍后再试'])
+  assert.equal((await data.getUserByIdGlobal('alice'))?.email, 'alice@example.test')
 })
 
 test('organization admins cannot reuse an email in another letter case', async () => {
