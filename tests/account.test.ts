@@ -48,6 +48,7 @@ const loginOptions = await import('../src/app/api/auth/passkey/login-options/rou
 const loginVerify = await import('../src/app/api/auth/passkey/login-verify/route.ts')
 const recoveryRequest = await import('../src/app/api/auth/mfa/recovery/request/route.ts')
 const recoveryConfirm = await import('../src/app/api/auth/mfa/recovery/confirm/route.ts')
+const recoveryPending = await import('../src/app/api/security/mfa/recovery/route.ts')
 const resetStart = await import('../src/app/api/auth/password-reset/start/route.ts')
 const resetComplete = await import('../src/app/api/auth/password-reset/complete/route.ts')
 const totpPrepare = await import('../src/app/api/security/mfa/totp/prepare/route.ts')
@@ -553,6 +554,35 @@ test('two-step recovery without a password waits, and passing two-step verificat
   await age(73)
   assert.equal(await confirm(third.token), 200)
   assert.equal(await security.getUserMfaRow('bob'), null)
+})
+
+test('the signed-in owner sees and cancels a pending recovery, and unsent mail starts no waiting period', async () => {
+  await security.upsertUserMfaRow('bob', { mfaEnabled: true })
+  const pending = async () => (await (await recoveryPending.GET()).json()).pending
+  as('bob', { mfaPending: true })
+  mailFails = true
+  assert.equal((await recoveryRequest.POST(req('POST'))).status, 500)
+  assert.equal((await q('SELECT 1 FROM "MfaRecoveryToken"')).rows.length, 0)
+  mailFails = false
+  const { availableAt } = await (await recoveryRequest.POST(req('POST'))).json()
+  assert.equal((await recoveryPending.GET()).status, 403, '还没通过两步验证时不能查看或取消')
+  assert.equal((await recoveryPending.DELETE(req('DELETE'))).status, 403)
+
+  // 再次申请但邮件没有发出：原来的链接和计时不变
+  mailFails = true
+  const before = (await q('SELECT "tokenHash" FROM "MfaRecoveryToken"')).rows[0].tokenHash
+  assert.equal((await recoveryRequest.POST(req('POST'))).status, 500)
+  assert.equal((await q('SELECT "tokenHash" FROM "MfaRecoveryToken"')).rows[0].tokenHash, before)
+
+  as('alice')
+  assert.equal(await pending(), null)
+  assert.equal((await recoveryPending.DELETE(req('DELETE'))).status, 200)
+  as('bob')
+  assert.ok(Math.abs(Date.parse((await pending()).availableAt) - Date.parse(availableAt)) < 5000)
+  assert.equal((await recoveryPending.DELETE(req('DELETE', {}, ''))).status, 400)
+  assert.equal((await recoveryPending.DELETE(req('DELETE'))).status, 200)
+  assert.equal(await pending(), null)
+  assert.equal((await recoveryConfirm.POST(req('POST', { token: linkToken(mails[0]) }))).status, 400)
 })
 
 test('two-step recovery never removes the only way to sign in', async () => {

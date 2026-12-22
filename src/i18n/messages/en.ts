@@ -348,6 +348,11 @@ export const en: Messages = {
       'Your account does not have read access to this area in the current organization. Ask an administrator to assign a role that includes the required permission.',
     tenantReadDeniedCodeLabel: 'Required permission',
   },
+  mfaRecovery: {
+    body: 'Someone asked by email to turn off your two-step verification and remove your passkeys. This can take effect from {{date}}. If this was not you, cancel it now and make sure your mailbox is secure.',
+    cancel: 'Cancel request',
+    cancelled: 'Request cancelled. The link in the email no longer works.',
+  },
   mfaBanner: {
     ariaLabel: 'MFA reminder',
     body: 'As an organization owner or admin, enabling multi-factor authentication (MFA) is strongly recommended to protect your account and tenant.',
