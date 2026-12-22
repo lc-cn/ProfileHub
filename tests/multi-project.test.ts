@@ -212,6 +212,7 @@ test('an organization admin edits roles of a shared account but not its global i
   assert.equal((await user.PUT(json('PUT', { name: 'alice', email: 'alice@example.test', password: 'new-password' }), ctx('alice'))).status, 403)
 
   // 只属于本组织的账号仍可由管理员维护；停用后会话与刷新令牌一并失效
+  await q(`UPDATE "User" SET "managedByTenantId" = ? WHERE id = 'carol'`, [p.tenantId])
   const tokens = await login(p, 'carol')
   as('alice', p.tenantId)
   const before = await security.getSessionAccountState('carol')
@@ -221,6 +222,33 @@ test('an organization admin edits roles of a shared account but not its global i
   assert.equal(state?.credentialVersion, before!.credentialVersion + 1)
   assert.equal((await refresh(p, tokens.refresh_token)).status, 400)
   assert.equal((await readUserinfo(tokens.access_token)).status, 401)
+})
+
+test('only the organization that created an account manages it, until the person joins or leaves', async () => {
+  const p = await createProject('manage')
+  const other = await createProject('manage-other')
+  const identity = { name: 'Dana', email: 'dana@example.test' }
+  as('alice', p.tenantId)
+  const dana = String((await (await users.POST(json('POST', { ...identity, password: 'first-password' }))).json()).id)
+  const edit = async (tenantId: string, change: object) => {
+    as('alice', tenantId)
+    return (await user.PUT(json('PUT', { ...identity, ...change }), ctx(dana))).status
+  }
+  const invite = async (tenantId: string) => {
+    const { plainToken } = await data.createInvitationRecord({ tenantId, inviterUserId: 'alice',
+      expiresAtIso: new Date(Date.now() + 60_000).toISOString(), emailConstraint: null })
+    assert.equal((await data.consumeInvitationByPlainToken(plainToken, dana, identity.email)).ok, true)
+  }
+  assert.equal(await edit(p.tenantId, { password: 'second-password' }), 200)
+
+  await data.removeUserFromTenant(p.tenantId, dana)
+  await invite(other.tenantId)
+  for (const change of [{ password: 'taken-over' }, { email: 'x@example.test' }, { status: false }]) {
+    assert.equal(await edit(other.tenantId, change), 403)
+  }
+  await data.removeUserFromTenant(other.tenantId, dana)
+  await invite(p.tenantId)
+  assert.equal(await edit(p.tenantId, { password: 'taken-back' }), 403, '重新加入原组织也不恢复管理权')
 })
 
 test('omitted fields keep their value and invalid input is rejected with 400', async () => {
@@ -381,7 +409,7 @@ test('migration 010 brings an existing database to the current schema', async ()
   const old = createClient({ url: ':memory:' })
   try {
     const schema = await readFile(new URL('../sql/schema.sql', import.meta.url), 'utf8')
-    await old.executeMultiple(schema.replace(/^ +"(accessPolicy|previousClientSecret\w+|platformLockedAt)".*\n/gm, ''))
+    await old.executeMultiple(schema.replace(/^ +"(accessPolicy|previousClientSecret\w+|platformLockedAt|managedByTenantId)".*\n/gm, ''))
     await old.execute(`INSERT INTO "Application" (id,name,code,"tenantId") VALUES ('a','a','a','tenant_default')`)
     await old.execute(`INSERT INTO "OAuth2Client" (id,"applicationId","clientId","redirectUrisJson") VALUES ('o','a','c','[]')`)
     const migration = await readFile(new URL('../sql/migrations/010_multi_project.sql', import.meta.url), 'utf8')

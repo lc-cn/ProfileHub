@@ -102,6 +102,14 @@ WHERE ("suspendedAt" IS NOT NULL OR "archivedAt" IS NOT NULL) AND "platformLocke
 UPDATE "Tenant" SET "platformLockedAt" = CURRENT_TIMESTAMP WHERE "id" = '<确认由平台处置的组织 id>';
 ```
 
+升级前已有的账号默认由本人管理，组织管理员不能替他们改邮箱、密码或停用账号。若某个账号确实由组织创建并管理，请由平台管理员确认后逐个补写归属，不要批量回填，因为其中可能有通过邀请加入的人：
+
+```sql
+UPDATE "User" SET "managedByTenantId" = '<组织 id>' WHERE "id" = '<确认归该组织管理的用户 id>';
+```
+
+`tenants:bootstrap --apply` 处理完所有组织后，应在后续版本移除“组织没有控制台应用时沿用旧权限规则”的兼容逻辑（`CONSOLE_PERMISSION_SCOPE`）。
+
 部署后确认 `/api/health` 返回 200；`RATE_LIMIT_PEPPER` 缺失或格式不对时登录限流不会生效，该接口会返回 503。项目尚未接入邮件发送，MFA 恢复链接默认也不写入日志，因此丢失第二因子的用户无法自助恢复；请提醒用户保存备份码。
 
 部署后可通过 `/docs` 和 `/docs/oauth2` 查看无需登录的接入文档。

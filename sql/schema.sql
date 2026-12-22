@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS "User" (
     "status" BOOLEAN NOT NULL DEFAULT true,
     "isPlatformAdmin" BOOLEAN NOT NULL DEFAULT false,
     "credentialVersion" INTEGER NOT NULL DEFAULT 0,
+    "managedByTenantId" TEXT,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

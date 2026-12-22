@@ -923,8 +923,8 @@ export async function createUser(input: {
   const passwordToStore = rawPw ? hashPassword(rawPw) : null
   await withWriteTx(async (tx) => {
     await tx.execute({
-      sql: `INSERT INTO "User" ("id","name","email","emailVerified","image","password","avatar","status","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?,?,?)`,
-      args: [id, input.name, input.email, null, null, passwordToStore, input.avatar ?? null, st, t, t],
+      sql: `INSERT INTO "User" ("id","name","email","emailVerified","image","password","avatar","status","managedByTenantId","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      args: [id, input.name, input.email, null, null, passwordToStore, input.avatar ?? null, st, input.tenantId, t, t],
     })
     await tx.execute({
       sql: `INSERT INTO "UserTenant" ("userId","tenantId","tenantRole","createdAt") VALUES (?,?,?,?)`,
@@ -944,6 +944,14 @@ async function insertUserRoles(tx: Transaction, userId: string, tenantId: string
       args: [userId, t, rid, tenantId],
     })
   }
+}
+
+/**
+ * 账号脱离创建它的组织，改由本人管理，且不会自动恢复。
+ * 接受邀请或被移出组织时调用，避免后来加入的组织取得该账号的控制权。
+ */
+async function releaseManagedAccount(tx: Transaction, userId: string) {
+  await tx.execute({ sql: `UPDATE "User" SET "managedByTenantId" = NULL WHERE "id" = ?`, args: [userId] })
 }
 
 /** 改密或停用后，已接入项目不能再凭旧刷新令牌续期。 */
@@ -979,7 +987,7 @@ export type UpdateUserResult =
 
 /**
  * 组织管理员更新成员。姓名、邮箱、密码、状态属于账号本身，对所有组织和已接入项目生效，
- * 因此仅当账号只属于本组织、且不是平台管理员或组织 owner（本人改自己除外）时才允许修改；
+ * 因此仅当账号由本组织创建并管理、只属于本组织、且不是平台管理员或组织 owner（本人改自己除外）时才允许修改；
  * 组织内的角色始终可改。省略的可选字段保持原值。
  */
 export async function updateUser(
@@ -1014,7 +1022,7 @@ export async function updateUser(
     if (identityChanged) {
       const isSelf = id === actorUserId
       const sharedOrPrivileged =
-        Number(row.membershipCount) > 1 || current.isPlatformAdmin || row.membershipTenantRole === 'owner'
+        row.managedByTenantId !== tenantId || Number(row.membershipCount) > 1 || current.isPlatformAdmin || row.membershipTenantRole === 'owner'
       if (sharedOrPrivileged && !isSelf) return 'shared_identity' as const
       // 改密或停用后，已登录的会话和下游刷新令牌立即失效
       const revokeSessions = !!data.password || (current.status && !next.status)
@@ -1062,6 +1070,7 @@ export async function removeUserFromTenant(tenantId: string, userId: string) {
       sql: `DELETE FROM "UserTenant" WHERE "userId" = ? AND "tenantId" = ?`,
       args: [userId, tenantId],
     })
+    await releaseManagedAccount(tx, userId)
   })
 }
 
@@ -1488,6 +1497,7 @@ export async function consumeInvitationByPlainToken(
       sql: `INSERT INTO "UserTenant" ("userId","tenantId","tenantRole","createdAt") VALUES (?,?,?,?)`,
       args: [acceptingUserId, tenantId, role, t],
     })
+    await releaseManagedAccount(tx, acceptingUserId)
     return { ok: true, tenantId }
   })
 }
