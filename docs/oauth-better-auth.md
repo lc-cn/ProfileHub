@@ -190,8 +190,9 @@ export const auth = betterAuth({
 - 再次使用已轮换 Token 会吊销其后续刷新令牌。没有并发重试宽限窗口；客户端应串行刷新，收到 invalid_grant 后重新登录。
 - `/oauth/revoke` 要求客户端身份且只处理该客户端的 Refresh Token 及后续轮换令牌。JWT Access Token 不支持即时吊销；显式 `token_type_hint=access_token` 返回 unsupported_token_type，已签发 Access Token 仍可使用到过期。
 - `/oauth/introspect` 仅允许机密客户端检查自己的 Token；禁用用户的 Token 返回 inactive。
-- `/oauth/logout` 支持 client_id 或已验证的 id_token_hint（允许过期的有效签名 ID Token），校验登记回调后进入 `/logout` 确认页（未登录时直接回跳）。清除会话后经本站签名票据回调再回到外站并返回 state；不传回调仍会登出。登出不吊销现有 OAuth Token，也不清除其他 RP 的本地会话。
-- 支持交互式 consent。prompt=none 返回 consent_required；select_account 和非 query response_mode 明确拒绝。
+- `/oauth/logout` 支持 client_id 或已验证的 id_token_hint（允许过期的有效签名 ID Token），校验登记回调后进入 `/logout` 确认页（未登录时直接回跳）。同一浏览器登录了多个账号时，默认退出 id_token_hint 里的账号，因此建议带上它；用户也可以选择退出全部账号。清除会话后经本站签名票据回调再回到外站并返回 state；不传回调仍会登出。登出不吊销现有 OAuth Token，也不清除其他 RP 的本地会话。
+- 支持交互式 consent。prompt=none 返回 consent_required；非 query response_mode 明确拒绝。
+- 同一浏览器可以同时登录多个 ProfileHub 账号。授权时用户在同意页确认或更换账号，`max_age`、`prompt=login` 按所选账号各自的登录时间判断。带 `prompt=select_account` 时，即使只登录了一个账号也会提供“使用其他账号”。下游不需要改动，但**不能假定同一浏览器两次授权得到相同的 `sub`**，绑定、重新验证身份时都要核对。
 - 敏感操作前可要求用户重新登录：授权请求带 `prompt=login`，或用 `max_age=<秒>` 限制登录时长。ID Token 的 `auth_time` 是用户完成登录（含两步验证）的 Unix 时间。**请求参数会经过用户的浏览器，可能被改动，下游必须自行校验**：ID Token 签名、`nonce`、`sub` 与当前用户一致，并且 `auth_time` 不早于发起请求的时间（或在 `max_age` 之内）；缺少 `auth_time` 时视为未通过。刷新令牌得到的 ID Token 不含 `auth_time`，不能用来证明重新登录。`auth_time` 只表示用户刚完成过登录，方式可能是密码、Passkey 或 GitHub，不代表重新输入过密码。
 
 ## 验证与边界
@@ -200,7 +201,7 @@ export const auth = betterAuth({
 
 测试使用 Node 24 的模块解析钩子及实验性模块 mock。`pnpm test` 包含 OAuth 测试及原有测试。
 
-这不是完整 OAuth Provider 产品对等实现。尚未实现 client_credentials、动态客户端注册、resource audience、private_key_jwt、自动同意持久化、prompt=select_account，以及 JWT 即时吊销。已完成下述生产 HTTP 链路验收；浏览器目前仅确认登录入口渲染，尚未完成完整浏览器点击式 E2E。本地及生产冒烟测试不等于 OIDC 认证或远程 Turso 并发压力验收。
+这不是完整 OAuth Provider 产品对等实现。尚未实现 client_credentials、动态客户端注册、resource audience、private_key_jwt、自动同意持久化，以及 JWT 即时吊销。已完成下述生产 HTTP 链路验收；浏览器目前仅确认登录入口渲染，尚未完成完整浏览器点击式 E2E。本地及生产冒烟测试不等于 OIDC 认证或远程 Turso 并发压力验收。
 
 ## 生产部署记录（2026-09-17）
 

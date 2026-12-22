@@ -59,6 +59,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'invalid_request', error_description: '无效 action' }, { status: 400 })
   }
 
+  // 同意页打开后，可能在其他标签页换了账号：只为页面上显示的那个账号授权，否则重新确认
+  if (body.get('account') !== session.user.id) {
+    return NextResponse.redirect(new URL(`/oauth/authorize?${sp}`, getOAuthIssuer()), 303)
+  }
+
   if (reauthRequired(reauth, session.authTime)) {
     return NextResponse.redirect(reauthLoginUrl(new URL(getOAuthIssuer()).origin, sp.toString()), 303)
   }

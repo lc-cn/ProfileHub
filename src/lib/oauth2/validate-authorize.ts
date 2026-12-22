@@ -122,8 +122,8 @@ export async function validateAuthorizeSearchParams(sp: URLSearchParams): Promis
   if (prompt === 'none') {
     return { ok: false, response: oauthErrRedirect(redirectUri, 'consent_required', '需要交互确认授权', state) }
   }
-  if (prompt && !prompt.split(/\s+/).every((p) => p === 'consent' || p === 'login')) {
-    return { ok: false, response: oauthErrRedirect(redirectUri, 'invalid_request', '目前仅支持 login / consent / none prompt', state) }
+  if (prompt && !prompt.split(/\s+/).every((p) => p === 'consent' || p === 'login' || p === 'select_account')) {
+    return { ok: false, response: oauthErrRedirect(redirectUri, 'invalid_request', '目前仅支持 login / select_account / consent / none prompt', state) }
   }
   const reauth = parseReauthRequest(sp)
   if (!reauth) {

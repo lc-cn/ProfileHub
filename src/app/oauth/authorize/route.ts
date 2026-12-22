@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerAuthSession } from '@/lib/session'
+import { listBrowserAccounts } from '@/lib/browser-accounts'
 import { userMayAccessClient } from '@/lib/oauth2/client-access'
-import { authorizeCallbackPath, reauthLoginUrl, reauthRequired } from '@/lib/oauth2/reauth'
+import { authorizeCallbackPath, reauthLoginUrl, reauthRequired, selectAccountRequested } from '@/lib/oauth2/reauth'
 import { oauthErrRedirect, validateAuthorizeSearchParams } from '@/lib/oauth2/validate-authorize'
 
 /**
@@ -29,7 +30,12 @@ export async function GET(req: NextRequest) {
   if (reauthRequired(reauth, session.authTime)) {
     return NextResponse.redirect(reauthLoginUrl(req.nextUrl.origin, req.nextUrl.search))
   }
-  if (!(await userMayAccessClient(client, session.user.id))) {
+  // 当前账号不能登录该应用，但用户还能换账号时，到同意页选择，不直接退回下游
+  if (
+    !(await userMayAccessClient(client, session.user.id)) &&
+    !selectAccountRequested(req.nextUrl.searchParams) &&
+    (await listBrowserAccounts(req.headers)).length < 2
+  ) {
     return oauthErrRedirect(redirectUri, 'access_denied', '当前账号不在该应用允许登录的范围内', state)
   }
 

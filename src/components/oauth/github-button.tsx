@@ -17,7 +17,7 @@ function GithubMark() {
 /** 跳转到 GitHub 登录，或为当前账号绑定 GitHub */
 export function GithubButton({ label, request, disabled, className, onError }: {
   label: string
-  request: { intent: 'login' | 'link'; callbackUrl?: string; reauth?: boolean; password?: string }
+  request: { intent: 'login' | 'link'; callbackUrl?: string; reauth?: boolean; add?: boolean; password?: string }
   disabled?: boolean
   className?: string
   onError: (message: string) => void

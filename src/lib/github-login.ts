@@ -19,6 +19,8 @@ export type GithubFlow = {
   userId?: string
   /** 下游要求重新登录，失败时要回到同样的登录页 */
   reauth?: boolean
+  /** 已登录时再登录一个账号，失败时同样回到登录表单 */
+  add?: boolean
 }
 
 function config() {

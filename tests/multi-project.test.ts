@@ -110,7 +110,7 @@ const authorizeParams = (p: Project) => ({ client_id: p.clientId, redirect_uri: 
   scope: 'openid email offline_access permissions', state: 's', code_challenge: challenge, code_challenge_method: 'S256' })
 const errorOf = (res: Response) => new URL(res.headers.get('location')!).searchParams.get('error')
 const approve = (p: Project, extra: Record<string, string> = {}) =>
-  consent(form('/api/oauth/consent', { ...authorizeParams(p), ...extra, action: 'approve' }, { origin: issuer }))
+  consent(form('/api/oauth/consent', { ...authorizeParams(p), account: session?.user.id ?? '', ...extra, action: 'approve' }, { origin: issuer }))
 const exchange = (p: Project, code: string, secret = p.secret) => token(form('/oauth/token', { client_id: p.clientId,
   client_secret: secret, grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier }))
 const refresh = (p: Project, refresh_token: string, secret = p.secret) => token(form('/oauth/token', { client_id: p.clientId,
@@ -493,7 +493,14 @@ test('applications can require a fresh sign-in and verify when it happened', asy
   withAuthTime(undefined)
   assert.equal((await authorizeWith({ max_age: '7200' })).pathname, '/login', '没有登录时间的旧会话须重新登录')
   assert.equal((await authorizeWith({ max_age: '-1' })).searchParams.get('error'), 'invalid_request')
-  assert.equal((await authorizeWith({ prompt: 'select_account' })).searchParams.get('error'), 'invalid_request')
+  assert.equal((await authorizeWith({ prompt: 'select_account' })).pathname, '/oauth/consent')
+
+  // 同意页显示的账号与当前账号不同（例如在其他标签页换了账号）时不授权，回到授权端点重新确认
+  withAuthTime(now)
+  for (const account of ['alice', '']) {
+    const again = new URL((await approve(p, { account })).headers.get('location')!)
+    assert.deepEqual([again.origin, again.pathname, again.searchParams.has('code'), again.searchParams.get('client_id')], [issuer, '/oauth/authorize', false, p.clientId])
+  }
 
   // 重新登录后带着本站写入的时间回来，不再重复要求；同意时再次检查
   withAuthTime(now - 3600)

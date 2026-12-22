@@ -1,38 +1,26 @@
 'use client'
 
-import { useState } from 'react'
 import Link from 'next/link'
-import { signOut } from 'next-auth/react'
 import { AppWindow, LogOut, User } from 'lucide-react'
 import { FormAlert } from '@/components/common/form-dialog'
 import { AuthFrame } from '@/components/layout/auth-frame'
 import { Button } from '@/components/ui/button'
+import { useAccounts } from '@/hooks/use-accounts'
 import { useI18n } from '@/i18n/context'
 
 type Props = {
-  account: { name: string; email: string }
+  account: { id: string; name: string; email: string }
+  /** 这个浏览器还登录了其他账号 */
+  hasOthers: boolean
   /** 发起退出的应用；用户自己打开本页时为 null */
   application: { name: string; logoUrl: string | null } | null
   /** 站内地址：回到应用的中转地址，或登录页 */
   afterSignOut: string
 }
 
-export function LogoutPanel({ account, application, afterSignOut }: Props) {
+export function LogoutPanel({ account, hasOthers, application, afterSignOut }: Props) {
   const { t } = useI18n()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-
-  async function confirm() {
-    setBusy(true)
-    setError('')
-    try {
-      await signOut({ redirect: false, callbackUrl: afterSignOut })
-      window.location.replace(afterSignOut)
-    } catch {
-      setError(t('ui.networkError'))
-      setBusy(false)
-    }
-  }
+  const { busy, error, signOutOne, signOutAll } = useAccounts()
 
   return (
     <AuthFrame
@@ -67,14 +55,19 @@ export function LogoutPanel({ account, application, afterSignOut }: Props) {
             </div>
           ) : null}
         </div>
-        <p className="text-sm leading-[1.375rem] text-muted-foreground">{t('logout.scope')}</p>
+        <p className="text-sm leading-[1.375rem] text-muted-foreground">{t(hasOthers ? 'logout.scopeOne' : 'logout.scope')}</p>
         <div className="flex flex-col gap-3 sm:flex-row-reverse">
-          <Button className="sm:flex-1" loading={busy} onClick={() => void confirm()}>
-            {busy ? null : <LogOut className="size-4" aria-hidden />}
-            {t(busy ? 'logout.confirming' : 'logout.confirm')}
+          <Button className="sm:flex-1" loading={busy === account.id} disabled={busy !== null} onClick={() => void signOutOne(account.id, afterSignOut)}>
+            {busy === account.id ? null : <LogOut className="size-4" aria-hidden />}
+            {t(busy === account.id ? 'logout.confirming' : hasOthers ? 'logout.confirmOne' : 'logout.confirm')}
           </Button>
           <Button asChild variant="outline" className="sm:flex-1"><Link href="/">{t('logout.stay')}</Link></Button>
         </div>
+        {hasOthers ? (
+          <Button variant="ghost" className="w-full text-danger" loading={busy === 'all'} disabled={busy !== null} onClick={() => void signOutAll(afterSignOut)}>
+            {t('accounts.signOutAll')}
+          </Button>
+        ) : null}
       </div>
     </AuthFrame>
   )
