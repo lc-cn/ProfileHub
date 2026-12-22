@@ -18,7 +18,6 @@ export default async function DashboardPage() {
   return (
     <DashboardView
       tenantName={tenantDisplay?.name ?? ''}
-      tenantSlug={tenantDisplay?.slug ?? ''}
       userCount={userCount}
       roleCount={roleCount}
       permissionCount={permissionCount}

@@ -1,202 +1,149 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { getCsrfToken, signOut } from 'next-auth/react'
 import { startAuthentication } from '@simplewebauthn/browser'
-import type { AuthenticationResponseJSON } from '@simplewebauthn/types'
+import type { AuthenticationResponseJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/types'
+import { ChevronDown, Fingerprint } from 'lucide-react'
+import { Field } from '@/components/common/field'
+import { FormAlert } from '@/components/common/form-dialog'
+import { AuthFrame } from '@/components/layout/auth-frame'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { useErrorText } from '@/hooks/use-error-text'
 import { useToast } from '@/hooks/use-toast'
 import { useI18n } from '@/i18n/context'
+import { localCallbackUrl } from '@/lib/local-callback-url'
+import { requestJson, RequestError } from '@/lib/request-json'
+
+type Action = 'totp' | 'backup' | 'passkey' | 'recovery'
 
 export default function MfaPage() {
   const { t } = useI18n()
+  const errorText = useErrorText()
   const { toast } = useToast()
   const router = useRouter()
   const searchParams = useSearchParams()
-  const callbackUrl = searchParams.get('callbackUrl') ?? '/'
 
-  const [csrf, setCsrf] = useState<string | null>(null)
   const [totp, setTotp] = useState('')
   const [backup, setBackup] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<Action | null>(null)
+  const [error, setError] = useState('')
 
-  const loadCsrf = useCallback(async () => {
-    const tok = await getCsrfToken()
-    setCsrf(tok ?? null)
-  }, [])
+  async function run(action: Action, task: (csrfToken: string | undefined) => Promise<void>) {
+    if (busy) return
+    setBusy(action)
+    setError('')
+    try {
+      await task(await getCsrfToken())
+    } catch (failure) {
+      setError(action === 'passkey' && !(failure instanceof RequestError) ? t('ui.passkeyCancelled') : errorText(failure))
+    } finally {
+      setBusy(null)
+    }
+  }
 
-  useEffect(() => {
-    queueMicrotask(() => {
-      void loadCsrf()
+  async function verify(body: object) {
+    await requestJson('/api/auth/mfa/verify', { method: 'POST', body })
+    router.replace(localCallbackUrl(searchParams.get('callbackUrl'), window.location.origin))
+  }
+
+  const verifyPasskey = () =>
+    run('passkey', async (csrfToken) => {
+      const { options, challengeId } = await requestJson<{ options: PublicKeyCredentialRequestOptionsJSON; challengeId: string }>(
+        '/api/auth/mfa/webauthn-options',
+        { method: 'POST', body: { csrfToken } }
+      )
+      const credential = (await startAuthentication({ optionsJSON: options })) as AuthenticationResponseJSON
+      await verify({ csrfToken, kind: 'passkey', passkey: { challengeId, credential } })
     })
-  }, [loadCsrf])
 
-  async function submitTotp(e: React.FormEvent) {
-    e.preventDefault()
-    if (!csrf) return
-    setBusy(true)
-    try {
-      const res = await fetch('/api/auth/mfa/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ csrfToken: csrf, kind: 'totp', totp }),
-      })
-      const data = await res.json()
-      if (!res.ok) {
-        toast({ title: t('common.error'), description: data.error ?? t('mfa.verifyFail'), variant: 'destructive' })
-        return
-      }
-      router.replace(callbackUrl)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function submitBackup(e: React.FormEvent) {
-    e.preventDefault()
-    if (!csrf) return
-    setBusy(true)
-    try {
-      const res = await fetch('/api/auth/mfa/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ csrfToken: csrf, kind: 'backup', backupCode: backup }),
-      })
-      const data = await res.json()
-      if (!res.ok) {
-        toast({ title: t('common.error'), description: data.error ?? t('mfa.verifyFail'), variant: 'destructive' })
-        return
-      }
-      router.replace(callbackUrl)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function passkeyMfa() {
-    if (!csrf) return
-    setBusy(true)
-    try {
-      const optRes = await fetch('/api/auth/mfa/webauthn-options', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ csrfToken: csrf }),
-      })
-      const optData = await optRes.json()
-      if (!optRes.ok) {
-        toast({ title: t('common.error'), description: optData.error ?? t('mfa.passkeyFail'), variant: 'destructive' })
-        return
-      }
-      const credential = (await startAuthentication({
-        optionsJSON: optData.options,
-      })) as AuthenticationResponseJSON
-
-      const res = await fetch('/api/auth/mfa/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          csrfToken: csrf,
-          kind: 'passkey',
-          passkey: { challengeId: optData.challengeId, credential },
-        }),
-      })
-      const data = await res.json()
-      if (!res.ok) {
-        toast({ title: t('common.error'), description: data.error ?? t('mfa.verifyFail'), variant: 'destructive' })
-        return
-      }
-      router.replace(callbackUrl)
-    } catch {
-      toast({ title: t('common.error'), description: t('mfa.passkeyFail'), variant: 'destructive' })
-    } finally {
-      setBusy(false)
-    }
-  }
+  const requestRecovery = () =>
+    run('recovery', async (csrfToken) => {
+      const data = await requestJson<{ message?: string }>('/api/auth/mfa/recovery/request', { method: 'POST', body: { csrfToken } })
+      toast({ title: data.message ?? t('mfa.recoveryRequested') })
+    })
 
   return (
-    <div className="mx-auto flex min-h-[100dvh] w-full max-w-md flex-col justify-center px-4 py-12">
-      <h1 className="text-center text-2xl font-semibold tracking-tight">{t('mfa.title')}</h1>
-      <p className="mt-2 text-center text-sm text-muted-foreground">{t('mfa.subtitle')}</p>
-
-      <div className="mt-8 space-y-8 rounded-2xl border border-border/60 bg-card p-6 shadow-sm">
-        <form onSubmit={submitTotp} className="space-y-3">
-          <Label htmlFor="mfa-totp">{t('mfa.totpLabel')}</Label>
-          <Input
-            id="mfa-totp"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            value={totp}
-            onChange={(e) => setTotp(e.target.value)}
-            placeholder="000000"
-          />
-          <Button type="submit" className="w-full" disabled={busy || !csrf}>
+    <AuthFrame title={t('mfa.title')} description={t('mfa.subtitle')}>
+      <div className="app-form-stack">
+        <FormAlert>{error}</FormAlert>
+        <form
+          className="app-form-stack"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void run('totp', (csrfToken) => verify({ csrfToken, kind: 'totp', totp }))
+          }}
+        >
+          <Field label={t('mfa.totpLabel')}>
+            {(control) => (
+              <Input
+                {...control}
+                autoFocus
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                required
+                className="text-center font-mono text-xl tracking-[0.4em] md:text-xl"
+                value={totp}
+                onChange={(e) => setTotp(e.target.value.replace(/\D/g, ''))}
+              />
+            )}
+          </Field>
+          <Button type="submit" className="w-full" loading={busy === 'totp'} disabled={busy !== null || totp.length < 6}>
             {t('mfa.verifyTotp')}
           </Button>
         </form>
 
-        <div className="border-t border-border pt-6">
-          <form onSubmit={submitBackup} className="space-y-3">
-            <Label htmlFor="mfa-backup">{t('mfa.backupLabel')}</Label>
-            <Input
-              id="mfa-backup"
-              value={backup}
-              onChange={(e) => setBackup(e.target.value)}
-              autoComplete="off"
-              placeholder={t('mfa.backupPlaceholder')}
-            />
-            <Button type="submit" variant="secondary" className="w-full" disabled={busy || !csrf}>
-              {t('mfa.verifyBackup')}
-            </Button>
-          </form>
-        </div>
-
-        <div className="border-t border-border pt-6">
-          <Button type="button" variant="outline" className="w-full" disabled={busy || !csrf} onClick={() => void passkeyMfa()}>
+        <section className="space-y-3 border-t border-border pt-5">
+          <h2 className="text-sm font-medium text-muted-foreground">{t('ui.otherMethods')}</h2>
+          <Button type="button" variant="outline" className="w-full" loading={busy === 'passkey'} disabled={busy !== null} onClick={() => void verifyPasskey()}>
+            {busy === 'passkey' ? null : <Fingerprint className="size-4" aria-hidden />}
             {t('mfa.usePasskey')}
           </Button>
-        </div>
+          <details className="group rounded-lg border border-border">
+            <summary className="flex min-h-11 list-none items-center justify-between gap-2 px-4 py-2 text-sm font-medium [&::-webkit-details-marker]:hidden">
+              {t('mfa.verifyBackup')}
+              <ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden />
+            </summary>
+            <form
+              className="space-y-3 px-4 pb-4 pt-1"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void run('backup', (csrfToken) => verify({ csrfToken, kind: 'backup', backupCode: backup.trim() }))
+              }}
+            >
+              <Field label={t('mfa.backupLabel')} hint={t('mfa.backupPlaceholder')}>
+                {(control) => (
+                  <Input
+                    {...control}
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    required
+                    className="font-mono"
+                    value={backup}
+                    onChange={(e) => setBackup(e.target.value)}
+                  />
+                )}
+              </Field>
+              <Button type="submit" variant="secondary" className="w-full" loading={busy === 'backup'} disabled={busy !== null || !backup.trim()}>
+                {t('ui.verify')}
+              </Button>
+            </form>
+          </details>
+        </section>
 
-        <div className="flex flex-col gap-2 border-t border-border pt-6">
-          <Button
-            type="button"
-            variant="link"
-            className="h-auto w-full text-muted-foreground"
-            disabled={busy || !csrf}
-            onClick={async () => {
-              if (!csrf) return
-              setBusy(true)
-              try {
-                const res = await fetch('/api/auth/mfa/recovery/request', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ csrfToken: csrf }),
-                })
-                const data = await res.json()
-                if (!res.ok) {
-                  toast({ title: t('common.error'), description: data.error ?? t('recover.fail'), variant: 'destructive' })
-                  return
-                }
-                toast({ title: t('common.success'), description: data.message ?? t('mfa.recoveryRequested') })
-              } finally {
-                setBusy(false)
-              }
-            }}
-          >
+        <div className="flex flex-col gap-1 border-t border-border pt-4">
+          <Button type="button" variant="ghost" loading={busy === 'recovery'} disabled={busy !== null} onClick={() => void requestRecovery()}>
             {t('mfa.requestRecovery')}
           </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            className="w-full text-muted-foreground"
-            onClick={() => void signOut({ callbackUrl: '/login' })}
-          >
+          <Button type="button" variant="ghost" className="text-muted-foreground" onClick={() => void signOut({ callbackUrl: '/login' })}>
             {t('mfa.signOut')}
           </Button>
         </div>
       </div>
-    </div>
+    </AuthFrame>
   )
 }

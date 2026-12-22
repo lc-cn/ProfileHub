@@ -1,26 +1,22 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { signOut, useSession } from 'next-auth/react'
+import { CircleUserRound } from 'lucide-react'
+import { Field, PasswordInput } from '@/components/common/field'
+import { FormAlert, FormDialog } from '@/components/common/form-dialog'
+import { ListSkeleton, LoadFailed } from '@/components/common/states'
 import { PageShell, PageHeader } from '@/components/layout/page-shell'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { ProfileSecurityCard } from '@/components/profile/profile-security-card'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useErrorText } from '@/hooks/use-error-text'
+import { useResource } from '@/hooks/use-resource'
 import { useToast } from '@/hooks/use-toast'
 import { useI18n } from '@/i18n/context'
+import { requestJson } from '@/lib/request-json'
 
 const PROFILE_TABS = ['general', 'password', 'security', 'danger'] as const
 export type ProfileTab = (typeof PROFILE_TABS)[number]
@@ -34,339 +30,254 @@ type ProfileUser = {
   hasPassword: boolean
 }
 
-export function ProfilePageClient({ initialTab }: { initialTab?: ProfileTab }) {
+const tabLabels: Record<ProfileTab, string> = {
+  general: 'profile.tabGeneral',
+  password: 'profile.tabPassword',
+  security: 'profile.tabSecurity',
+  danger: 'profile.tabDanger',
+}
+
+export function ProfilePageClient({ initialTab = 'general' }: { initialTab?: ProfileTab }) {
+  const { t } = useI18n()
+  const { data, failed, reload } = useResource<{ user: ProfileUser }>('/api/profile')
+  const [tab, setTab] = useState(initialTab)
+  // 已在本页时从别处点进来（例如两步验证提示条），跟随地址里的标签
+  const [linkedTab, setLinkedTab] = useState(initialTab)
+  if (linkedTab !== initialTab) {
+    setLinkedTab(initialTab)
+    setTab(initialTab)
+  }
+  const user = data?.user
+
+  return (
+    <PageShell mainVariant="narrow">
+      <PageHeader title={t('profile.title')} description={t('profile.subtitle')} />
+      {failed ? (
+        <Card><CardContent><LoadFailed onRetry={reload} /></CardContent></Card>
+      ) : !user ? (
+        <Card><CardContent className="pt-5"><ListSkeleton rows={4} /></CardContent></Card>
+      ) : (
+        <Tabs value={tab} onValueChange={(value) => setTab(value as ProfileTab)}>
+          <TabsList aria-label={t('profile.title')} className="grid w-full grid-cols-2 sm:inline-flex sm:w-auto">
+            {PROFILE_TABS.map((value) => <TabsTrigger key={value} value={value}>{t(tabLabels[value])}</TabsTrigger>)}
+          </TabsList>
+          {/* 保留未显示的标签，切换时不丢正在填写的内容 */}
+          <TabsContent value="general" forceMount className="data-[state=inactive]:hidden">
+            <ProfileForm user={user} onSaved={reload} />
+          </TabsContent>
+          <TabsContent value="password" forceMount className="data-[state=inactive]:hidden">
+            <PasswordForm user={user} onSaved={reload} />
+          </TabsContent>
+          <TabsContent value="security" forceMount className="data-[state=inactive]:hidden">
+            <ProfileSecurityCard hasPassword={user.hasPassword} />
+          </TabsContent>
+          <TabsContent value="danger">
+            <DeleteAccount user={user} />
+          </TabsContent>
+        </Tabs>
+      )}
+    </PageShell>
+  )
+}
+
+function ProfileForm({ user, onSaved }: { user: ProfileUser; onSaved: () => void }) {
   const { t } = useI18n()
   const { toast } = useToast()
   const { update: updateSession } = useSession()
+  const errorText = useErrorText()
+  const [name, setName] = useState(user.name)
+  const [email, setEmail] = useState(user.email)
+  const [image, setImage] = useState(user.image ?? '')
+  const [avatar, setAvatar] = useState(user.avatar ?? '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const preview = /^https:\/\//i.test(image.trim()) ? image.trim() : ''
 
-  const defaultTab: ProfileTab =
-    initialTab && PROFILE_TABS.includes(initialTab) ? initialTab : 'general'
-  const [activeTab, setActiveTab] = useState<ProfileTab>(defaultTab)
-
-  const [loading, setLoading] = useState(true)
-  const [user, setUser] = useState<ProfileUser | null>(null)
-
-  const [name, setName] = useState('')
-  const [email, setEmail] = useState('')
-  const [image, setImage] = useState('')
-  const [avatar, setAvatar] = useState('')
-  const [savingProfile, setSavingProfile] = useState(false)
-
-  const [curPw, setCurPw] = useState('')
-  const [newPw, setNewPw] = useState('')
-  const [newPw2, setNewPw2] = useState('')
-  const [savingPw, setSavingPw] = useState(false)
-
-  const [deleteOpen, setDeleteOpen] = useState(false)
-  const [deletePw, setDeletePw] = useState('')
-  const [deleteEmail, setDeleteEmail] = useState('')
-  const [deleting, setDeleting] = useState(false)
-
-  useEffect(() => {
-    if (initialTab && PROFILE_TABS.includes(initialTab)) {
-      queueMicrotask(() => setActiveTab(initialTab))
-    }
-  }, [initialTab])
-
-  const load = useCallback(async () => {
-    setLoading(true)
-    try {
-      const res = await fetch('/api/profile')
-      const data = await res.json()
-      if (!res.ok) {
-        toast({ title: t('common.error'), description: data.error ?? t('profile.loadFail'), variant: 'destructive' })
-        return
-      }
-      setUser(data.user)
-      setName(data.user.name)
-      setEmail(data.user.email)
-      setImage(data.user.image ?? '')
-      setAvatar(data.user.avatar ?? '')
-    } catch {
-      toast({ title: t('common.error'), description: t('profile.loadFail'), variant: 'destructive' })
-    } finally {
-      setLoading(false)
-    }
-  }, [t, toast])
-
-  useEffect(() => {
-    queueMicrotask(() => {
-      void load()
-    })
-  }, [load])
-
-  async function onSaveProfile(e: React.FormEvent) {
+  async function save(e: React.FormEvent) {
     e.preventDefault()
-    setSavingProfile(true)
+    if (saving) return
+    setSaving(true)
+    setError('')
     try {
-      const res = await fetch('/api/profile', {
+      const data = await requestJson<{ sessionPatch?: { name: string; email: string; image: string | null } }>('/api/profile', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name,
-          email,
-          image: image.trim() || null,
-          avatar: avatar.trim() || null,
-        }),
+        body: { name, email, image: image.trim() || null, avatar: avatar.trim() || null },
       })
-      const data = await res.json()
-      if (!res.ok) {
-        toast({ title: t('common.error'), description: data.error ?? t('profile.saveFail'), variant: 'destructive' })
-        return
-      }
-      setUser(data.user)
       if (data.sessionPatch) {
-        await updateSession({
-          name: data.sessionPatch.name,
-          email: data.sessionPatch.email,
-          image: data.sessionPatch.image,
-        })
+        const { name, email, image } = data.sessionPatch
+        await updateSession({ name, email, image })
       }
-      toast({ title: t('common.success'), description: t('profile.profileUpdated') })
+      toast({ title: t('profile.profileUpdated') })
+      onSaved()
+    } catch (failure) {
+      setError(errorText(failure))
     } finally {
-      setSavingProfile(false)
-    }
-  }
-
-  async function onChangePassword(e: React.FormEvent) {
-    e.preventDefault()
-    if (newPw !== newPw2) {
-      toast({ title: t('common.error'), description: t('profile.passwordMismatch'), variant: 'destructive' })
-      return
-    }
-    if (newPw.length < 6) {
-      toast({ title: t('common.error'), description: t('profile.passwordTooShort'), variant: 'destructive' })
-      return
-    }
-    setSavingPw(true)
-    try {
-      const res = await fetch('/api/profile/password', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...(user?.hasPassword ? { currentPassword: curPw } : {}),
-          newPassword: newPw,
-        }),
-      })
-      const data = await res.json()
-      if (!res.ok) {
-        toast({ title: t('common.error'), description: data.error ?? t('profile.passwordChangeFail'), variant: 'destructive' })
-        return
-      }
-      setCurPw('')
-      setNewPw('')
-      setNewPw2('')
-      await load()
-      toast({ title: t('common.success'), description: t('profile.passwordChanged') })
-    } finally {
-      setSavingPw(false)
-    }
-  }
-
-  async function onDeleteAccount() {
-    setDeleting(true)
-    try {
-      const res = await fetch('/api/profile', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          user?.hasPassword ? { password: deletePw } : { confirmEmail: deleteEmail }
-        ),
-      })
-      const data = await res.json()
-      if (!res.ok) {
-        toast({ title: t('common.error'), description: data.error ?? t('profile.deleteFail'), variant: 'destructive' })
-        return
-      }
-      setDeleteOpen(false)
-      await signOut({ callbackUrl: '/login' })
-    } finally {
-      setDeleting(false)
+      setSaving(false)
     }
   }
 
   return (
-    <PageShell density="comfortable">
-      <PageHeader title={t('profile.title')} description={t('profile.subtitle')} />
-
-      {loading ? (
-        <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
-      ) : !user ? null : (
-        <Tabs
-          value={activeTab}
-          onValueChange={(v) => {
-            if (PROFILE_TABS.includes(v as ProfileTab)) setActiveTab(v as ProfileTab)
-          }}
-          className="w-full min-w-0"
-        >
-          <TabsList
-            aria-label={t('profile.title')}
-            className="mb-6 h-auto w-full flex-wrap justify-stretch gap-1 p-1.5 sm:mb-8 sm:inline-flex sm:w-auto sm:justify-start"
-          >
-            <TabsTrigger value="general" className="min-w-0 flex-1 sm:flex-initial">
-              {t('profile.tabGeneral')}
-            </TabsTrigger>
-            <TabsTrigger value="password" className="min-w-0 flex-1 sm:flex-initial">
-              {t('profile.tabPassword')}
-            </TabsTrigger>
-            <TabsTrigger value="security" className="min-w-0 flex-1 sm:flex-initial">
-              {t('profile.tabSecurity')}
-            </TabsTrigger>
-            <TabsTrigger
-              value="danger"
-              className="min-w-0 flex-1 border-destructive/25 text-destructive/90 data-[state=active]:border-destructive/40 data-[state=active]:text-destructive sm:flex-initial"
-            >
-              {t('profile.tabDanger')}
-            </TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="general" forceMount className="mt-0 data-[state=inactive]:hidden">
-            <Card className="mx-auto w-full max-w-xl">
-              <CardHeader>
-                <CardTitle className="text-base">{t('profile.sectionProfile')}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <form onSubmit={onSaveProfile} className="w-full space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="pf-name">{t('profile.name')}</Label>
-                    <Input id="pf-name" value={name} onChange={(e) => setName(e.target.value)} required />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="pf-email">{t('profile.email')}</Label>
-                    <Input id="pf-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="pf-image">{t('profile.imageUrl')}</Label>
-                    <Input id="pf-image" value={image} onChange={(e) => setImage(e.target.value)} placeholder="https://…" />
-                  </div>
-                  <details className="space-y-2 text-sm">
-                    <summary className="cursor-pointer text-muted-foreground">{t('profile.avatarUrl')}</summary>
-                  <div className="space-y-2">
-                    <Label htmlFor="pf-avatar">{t('profile.avatarUrl')}</Label>
-                    <Input id="pf-avatar" value={avatar} onChange={(e) => setAvatar(e.target.value)} placeholder="https://…" />
-                  </div>
-                  </details>
-                  <Button type="submit" disabled={savingProfile}>
-                    {savingProfile ? t('common.loading') : t('profile.saveProfile')}
-                  </Button>
-                </form>
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          <TabsContent value="password" forceMount className="mt-0 data-[state=inactive]:hidden">
-            <Card className="mx-auto w-full max-w-xl">
-              <CardHeader>
-                <CardTitle className="text-base">{t('profile.sectionPassword')}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                {!user.hasPassword ? (
-                  <p className="mb-4 text-sm text-muted-foreground">{t('profile.noPasswordHint')}</p>
-                ) : null}
-                <form onSubmit={onChangePassword} className="w-full space-y-4">
-                  {user.hasPassword ? (
-                    <div className="space-y-2">
-                      <Label htmlFor="pf-cur-pw">{t('profile.currentPassword')}</Label>
-                      <Input
-                        id="pf-cur-pw"
-                        type="password"
-                        autoComplete="current-password"
-                        value={curPw}
-                        onChange={(e) => setCurPw(e.target.value)}
-                        required={user.hasPassword}
-                      />
-                    </div>
-                  ) : null}
-                  <div className="space-y-2">
-                    <Label htmlFor="pf-new-pw">{t('profile.newPassword')}</Label>
-                    <Input
-                      id="pf-new-pw"
-                      type="password"
-                      autoComplete="new-password"
-                      value={newPw}
-                      onChange={(e) => setNewPw(e.target.value)}
-                      required
-                      minLength={6}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="pf-new-pw2">{t('profile.confirmNewPassword')}</Label>
-                    <Input
-                      id="pf-new-pw2"
-                      type="password"
-                      autoComplete="new-password"
-                      value={newPw2}
-                      onChange={(e) => setNewPw2(e.target.value)}
-                      required
-                      minLength={6}
-                    />
-                  </div>
-                  <Button type="submit" disabled={savingPw}>
-                    {savingPw ? t('common.loading') : t('profile.changePassword')}
-                  </Button>
-                </form>
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          <TabsContent value="security" forceMount className="mt-0 data-[state=inactive]:hidden">
-            <ProfileSecurityCard hasPassword={user.hasPassword} />
-          </TabsContent>
-
-          <TabsContent value="danger" className="mt-0 focus-visible:outline-none data-[state=inactive]:hidden">
-            <Card className="mx-auto w-full max-w-xl border-destructive/40">
-              <CardHeader>
-                <CardTitle className="text-base text-destructive">{t('profile.sectionDanger')}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="mb-4 text-sm text-muted-foreground">{t('profile.deleteWarning')}</p>
-                <Button type="button" variant="destructive" onClick={() => setDeleteOpen(true)}>
-                  {t('profile.deleteAccount')}
-                </Button>
-              </CardContent>
-            </Card>
-          </TabsContent>
-        </Tabs>
-      )}
-
-      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('profile.deleteAccount')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('profile.deleteWarning')}</AlertDialogDescription>
-          </AlertDialogHeader>
-          {user?.hasPassword ? (
-            <div className="space-y-2 py-2">
-              <Label htmlFor="del-pw">{t('profile.deletePlaceholderPassword')}</Label>
-              <Input
-                id="del-pw"
-                type="password"
-                value={deletePw}
-                onChange={(e) => setDeletePw(e.target.value)}
-                autoComplete="current-password"
-              />
-            </div>
-          ) : (
-            <div className="space-y-2 py-2">
-              <Label htmlFor="del-email">{t('profile.deletePlaceholderEmail')}</Label>
-              <Input id="del-email" type="email" value={deleteEmail} onChange={(e) => setDeleteEmail(e.target.value)} />
-            </div>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={deleting}
-              onClick={(e) => {
-                e.preventDefault()
-                void onDeleteAccount()
-              }}
-            >
-              {deleting ? t('common.loading') : t('profile.deleteConfirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </PageShell>
+    <Card>
+      <CardHeader><CardTitle>{t('profile.sectionProfile')}</CardTitle></CardHeader>
+      <CardContent>
+        <form onSubmit={save} className="app-form-stack">
+          <FormAlert>{error}</FormAlert>
+          <Field label={t('profile.name')} required>
+            {(control) => <Input {...control} autoComplete="name" required value={name} onChange={(e) => setName(e.target.value)} />}
+          </Field>
+          <Field label={t('profile.email')} required>
+            {(control) => <Input {...control} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />}
+          </Field>
+          <div className="flex items-end gap-3">
+            <span className="app-tone-tile size-11 overflow-hidden md:size-10">
+              {preview ? (
+                // 头像是用户填写的外部地址，不走图片优化代理
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={preview} src={preview} alt="" referrerPolicy="no-referrer" className="size-full object-cover" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} />
+              ) : (
+                <CircleUserRound className="size-5" aria-hidden />
+              )}
+            </span>
+            <Field label={t('profile.imageUrl')} className="flex-1">
+              {(control) => <Input {...control} type="url" inputMode="url" placeholder="https://" value={image} onChange={(e) => setImage(e.target.value)} />}
+            </Field>
+          </div>
+          <Field label={t('profile.avatarUrl')}>
+            {(control) => <Input {...control} type="url" inputMode="url" placeholder="https://" value={avatar} onChange={(e) => setAvatar(e.target.value)} />}
+          </Field>
+          <Button type="submit" className="sm:self-start" loading={saving}>{saving ? t('experience.saving') : t('profile.saveProfile')}</Button>
+        </form>
+      </CardContent>
+    </Card>
   )
 }
+
+function PasswordForm({ user, onSaved }: { user: ProfileUser; onSaved: () => void }) {
+  const { t } = useI18n()
+  const { toast } = useToast()
+  const errorText = useErrorText()
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [repeat, setRepeat] = useState('')
+  const [checked, setChecked] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const nextError = checked && next.length < 6 ? t('profile.passwordTooShort') : undefined
+  const repeatError = checked && next !== repeat ? t('profile.passwordMismatch') : undefined
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault()
+    if (saving) return
+    setChecked(true)
+    setError('')
+    if (next.length < 6 || next !== repeat) return
+    setSaving(true)
+    try {
+      await requestJson('/api/profile/password', {
+        method: 'PUT',
+        body: { ...(user.hasPassword ? { currentPassword: current } : {}), newPassword: next },
+      })
+      setCurrent('')
+      setNext('')
+      setRepeat('')
+      setChecked(false)
+      toast({ title: t('profile.passwordChanged') })
+      onSaved()
+    } catch (failure) {
+      setError(errorText(failure))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t('profile.sectionPassword')}</CardTitle>
+        {user.hasPassword ? null : <CardDescription>{t('profile.noPasswordHint')}</CardDescription>}
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={save} className="app-form-stack">
+          <FormAlert>{error}</FormAlert>
+          {user.hasPassword ? (
+            <Field label={t('profile.currentPassword')}>
+              {(control) => <PasswordInput {...control} autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />}
+            </Field>
+          ) : null}
+          <Field label={t('profile.newPassword')} hint={nextError ? undefined : t('profile.passwordTooShort')} error={nextError}>
+            {(control) => <PasswordInput {...control} autoComplete="new-password" required value={next} onChange={(e) => setNext(e.target.value)} />}
+          </Field>
+          <Field label={t('profile.confirmNewPassword')} error={repeatError}>
+            {(control) => <PasswordInput {...control} autoComplete="new-password" required value={repeat} onChange={(e) => setRepeat(e.target.value)} />}
+          </Field>
+          <Button type="submit" className="sm:self-start" loading={saving}>{saving ? t('experience.saving') : t('profile.changePassword')}</Button>
+        </form>
+      </CardContent>
+    </Card>
+  )
+}
+
+function DeleteAccount({ user }: { user: ProfileUser }) {
+  const { t } = useI18n()
+  const errorText = useErrorText()
+  const [open, setOpen] = useState(false)
+  const [value, setValue] = useState('')
+  const [deleting, setDeleting] = useState(false)
+  const [error, setError] = useState('')
+
+  async function remove() {
+    setDeleting(true)
+    setError('')
+    try {
+      await requestJson('/api/profile', { method: 'DELETE', body: user.hasPassword ? { password: value } : { confirmEmail: value } })
+      await signOut({ callbackUrl: '/login' })
+    } catch (failure) {
+      setError(errorText(failure))
+      setDeleting(false)
+    }
+  }
+
+  function close() {
+    setOpen(false)
+    setValue('')
+    setError('')
+  }
+
+  return (
+    <Card className="border-danger/40">
+      <CardHeader>
+        <CardTitle className="text-danger">{t('profile.deleteAccount')}</CardTitle>
+        <CardDescription>{t('profile.deleteWarning')}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <Button type="button" variant="destructive" className="w-full sm:w-auto" onClick={() => setOpen(true)}>{t('profile.deleteAccount')}</Button>
+      </CardContent>
+      <FormDialog
+        open={open}
+        title={t('profile.deleteAccount')}
+        submitLabel={t('profile.deleteConfirm')}
+        savingLabel={t('ui.deletingAccount')}
+        destructive
+        saving={deleting}
+        error={error}
+        errors={noErrors}
+        canSubmit={value !== ''}
+        onClose={close}
+        onSubmit={() => void remove()}
+      >
+        <p className="text-sm leading-[1.375rem] text-muted-foreground">{t('profile.deleteWarning')}</p>
+        <Field label={t(user.hasPassword ? 'profile.deletePlaceholderPassword' : 'profile.deletePlaceholderEmail')}>
+          {(control) =>
+            user.hasPassword ? (
+              <PasswordInput {...control} autoComplete="current-password" value={value} onChange={(e) => setValue(e.target.value)} />
+            ) : (
+              <Input {...control} type="email" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} />
+            )
+          }
+        </Field>
+      </FormDialog>
+    </Card>
+  )
+}
+
+const noErrors = {}

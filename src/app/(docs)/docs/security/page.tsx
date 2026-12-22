@@ -21,10 +21,10 @@ export default function DocsSecurityPage() {
           </li>
           <li>
             <strong className="text-foreground">Passkey（WebAuthn）</strong>：无密码或第二因素场景下的防钓鱼凭据；依赖正确的站点 origin 与 RP ID 配置（本地开发时{' '}
-            <code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">NEXTAUTH_URL</code> 应与浏览器访问地址一致）。
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">NEXTAUTH_URL</code> 应与浏览器访问地址一致）。
           </li>
           <li>
-            <strong className="text-foreground">多因素认证（MFA）</strong>：在账号启用时，密码或 Passkey 登录后可能进入 MFA 校验页（<code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">/mfa</code>），支持 TOTP、MFA Passkey、备份码等组合（以实现为准）。
+            <strong className="text-foreground">多因素认证（MFA）</strong>：在账号启用时，密码或 Passkey 登录后可能进入 MFA 校验页（<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">/mfa</code>），支持 TOTP、MFA Passkey、备份码等组合（以实现为准）。
           </li>
         </ul>
         <p>
@@ -39,16 +39,16 @@ export default function DocsSecurityPage() {
       <section className="space-y-4">
         <h2 className="docs-article-h2">恢复与限流相关配置</h2>
         <p>
-          备份码、恢复邮件链接等能力依赖安全的随机密钥与加密材料。生产环境应配置 <code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">SECRETS_ENCRYPTION_KEY</code>、
-          <code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">RATE_LIMIT_PEPPER</code> 等（见根目录{' '}
-          <code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">.env.example</code>）。开发环境可使用 <code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">MFA_RECOVERY_LOG_ONLY</code> 将恢复链接输出到日志而非真实邮件通道。
+          备份码、恢复邮件链接等能力依赖安全的随机密钥与加密材料。生产环境应配置 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">SECRETS_ENCRYPTION_KEY</code>、
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">RATE_LIMIT_PEPPER</code> 等（见根目录{' '}
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">.env.example</code>）。开发环境可使用 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">MFA_RECOVERY_LOG_ONLY</code> 将恢复链接输出到日志而非真实邮件通道。
         </p>
       </section>
 
       <section className="space-y-4">
         <h2 className="docs-article-h2">会话与租户切换</h2>
         <p>
-          租户上下文与 MFA 待完成状态等声明由 Auth.js JWT / session 承载。切换租户应使用客户端 <code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem]">update</code> 会话，由服务端校验成员关系，避免在 URL 或自定义 Cookie 中平行维护租户 ID。
+          租户上下文与 MFA 待完成状态等声明由 Auth.js JWT / session 承载。切换租户应使用客户端 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">update</code> 会话，由服务端校验成员关系，避免在 URL 或自定义 Cookie 中平行维护租户 ID。
         </p>
       </section>
     </DocsArticle>

@@ -1,53 +1,48 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardHeader } from '@/components/ui/card'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from '@/components/ui/dialog'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
-import { Label } from '@/components/ui/label'
-import { Checkbox } from '@/components/ui/checkbox'
+import { useState } from 'react'
+import { Plus, Users } from 'lucide-react'
+import { ConfirmDialog } from '@/components/common/confirm-dialog'
+import { DataTable, type Column } from '@/components/common/data-table'
+import { Field, PasswordInput } from '@/components/common/field'
+import { FormDialog } from '@/components/common/form-dialog'
+import { NativeSelect } from '@/components/common/native-select'
+import { RowActions } from '@/components/common/row-actions'
+import { SearchInput } from '@/components/common/search-input'
+import { ListSkeleton, LoadFailed, NoResults, StatePanel } from '@/components/common/states'
+import { PageHeader, PageShell } from '@/components/layout/page-shell'
 import { useManagementAccess } from '@/components/tenant/management-access'
-import { PermissionCodes as ActionCodes } from '@/lib/permission-codes'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { useRecordForm } from '@/hooks/use-record-form'
+import { useDebounced, useResource } from '@/hooks/use-resource'
 import { useToast } from '@/hooks/use-toast'
 import { useI18n } from '@/i18n/context'
-import { PageShell, PageHeader, CardToolbar } from '@/components/layout/page-shell'
-import { Plus, Pencil, Trash2, Search, Users } from 'lucide-react'
+import { PermissionCodes } from '@/lib/permission-codes'
+import { requestJson } from '@/lib/request-json'
 
 interface Role {
   id: string
   name: string
-  description?: string
 }
 
 interface User {
-  tenantRole: 'owner' | 'admin' | 'member'
   id: string
+  tenantRole: 'owner' | 'admin' | 'member'
   name: string
   email: string
   status: boolean
   createdAt: string
   roles: { role: Role }[]
+  /** 当前操作者能否修改该账号的姓名、邮箱、密码和状态；旧接口没有此字段时按可以处理 */
+  identityEditable?: boolean
 }
 
-interface UserFormData {
+interface UserForm {
   tenantRole?: 'admin' | 'member'
   name: string
   email: string
@@ -56,303 +51,213 @@ interface UserFormData {
   roleIds: string[]
 }
 
+const emptyForm: UserForm = { name: '', email: '', password: '', status: true, roleIds: [] }
+const roleLabelKeys = {
+  owner: 'organizationsCurrent.members.roleOwner',
+  admin: 'organizationsCurrent.members.roleAdmin',
+  member: 'organizationsCurrent.members.roleMember',
+}
+
 export default function UsersPage() {
   const { t, locale } = useI18n()
-  const access = useManagementAccess()
-  const canCreate = access.can(ActionCodes.USER_CREATE) && access.manager
-  const canEdit = access.can(ActionCodes.USER_UPDATE) && access.manager
-  const canDelete = access.can(ActionCodes.USER_DELETE) && access.manager
-  const [saving, setSaving] = useState(false)
-  const [removing, setRemoving] = useState(false)
-  const [users, setUsers] = useState<User[]>([])
-  const [roles, setRoles] = useState<Role[]>([])
-  const [search, setSearch] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [deleteId, setDeleteId] = useState<string | null>(null)
-  const [editUser, setEditUser] = useState<User | null>(null)
-  const [form, setForm] = useState<UserFormData>({
-    name: '', email: '', password: '', status: true, roleIds: [],
-  })
   const { toast } = useToast()
-  const dateLocale = locale === 'zh' ? 'zh-CN' : 'en-US'
+  const access = useManagementAccess()
+  const canCreate = access.can(PermissionCodes.USER_CREATE) && access.manager
+  const canEdit = access.can(PermissionCodes.USER_UPDATE) && access.manager
+  const canDelete = access.can(PermissionCodes.USER_DELETE) && access.manager
 
-  const fetchUsers = useCallback(async () => {
-    setLoading(true)
-    try {
-      const res = await fetch(`/api/users?search=${encodeURIComponent(search)}`)
-      if (!res.ok) throw new Error(t('users.fetchFail'))
-      const data = await res.json()
-      setUsers(data)
-    } catch {
-      toast({ title: t('common.error'), description: t('users.fetchFail'), variant: 'destructive' })
-    } finally {
-      setLoading(false)
-    }
-  }, [search, toast, t])
+  const [search, setSearch] = useState('')
+  const query = useDebounced(search.trim())
+  const { data: users, loading, failed, reload } = useResource<User[]>(`/api/users?search=${encodeURIComponent(query)}`)
+  const roles = useResource<Role[]>('/api/roles')
+  const [editing, setEditing] = useState<User | null>(null)
+  const [removing, setRemoving] = useState<User | null>(null)
 
-  const fetchRoles = useCallback(async () => {
-    const res = await fetch('/api/roles')
-    if (!res.ok) return
-    const data = await res.json()
-    setRoles(data)
-  }, [])
+  const { form, errors, patch, ...editor } = useRecordForm<UserForm>({
+    endpoint: '/api/users',
+    empty: emptyForm,
+    validate: (values, id) => ({
+      ...(values.name.trim() ? {} : { name: t('ui.required', { field: t('users.colName') }) }),
+      ...(values.email.trim() ? {} : { email: t('ui.required', { field: t('users.colEmail') }) }),
+      ...(id || values.password ? {} : { password: t('ui.required', { field: t('common.password') }) }),
+    }),
+    onSaved: (id) => {
+      toast({ title: t(id ? 'users.updated' : 'users.created') })
+      reload()
+    },
+  })
+  const identityLocked = editing?.identityEditable === false
 
-  useEffect(() => { fetchUsers() }, [fetchUsers])
-  useEffect(() => { void fetchRoles().catch(() => setRoles([])) }, [fetchRoles])
+  const createButton = (
+    <Button
+      disabled={!canCreate}
+      title={canCreate ? undefined : t('experience.readOnly')}
+      onClick={() => {
+        setEditing(null)
+        editor.create()
+      }}
+    >
+      <Plus className="size-4" aria-hidden />
+      {t('ui.createMember')}
+    </Button>
+  )
 
-  const openCreate = () => {
-    setEditUser(null)
-    setForm({ name: '', email: '', password: '', status: true, roleIds: [] })
-    setDialogOpen(true)
-  }
-
-  const openEdit = (user: User) => {
-    setEditUser(user)
-    setForm({
-      name: user.name,
-      email: user.email,
-      password: '',
-      status: user.status,
-      roleIds: user.roles.map(r => r.role.id),
-      tenantRole: user.tenantRole === 'owner' ? undefined : user.tenantRole,
-    })
-    setDialogOpen(true)
-  }
-
-  const handleSubmit = async () => {
-    if (saving) return
-    setSaving(true)
-    try {
-      const url = editUser ? `/api/users/${editUser.id}` : '/api/users'
-      const method = editUser ? 'PUT' : 'POST'
-      const res = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
-      })
-      if (!res.ok) {
-        const err = await res.json()
-        throw new Error(err.error)
-      }
-      toast({
-        title: t('common.success'),
-        description: editUser ? t('users.updated') : t('users.created'),
-      })
-      setDialogOpen(false)
-      fetchUsers()
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error)
-      toast({ title: t('common.error'), description: message, variant: 'destructive' })
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleDelete = async () => {
-    if (!deleteId || removing) return
-    setRemoving(true)
-    try {
-      const res = await fetch(`/api/users/${deleteId}`, { method: 'DELETE' })
-      if (!res.ok) throw new Error(t('users.deleteFail'))
-      toast({ title: t('common.success'), description: t('users.deleted') })
-      fetchUsers()
-    } catch {
-      toast({ title: t('common.error'), description: t('users.deleteFail'), variant: 'destructive' })
-    } finally {
-      setRemoving(false)
-      setDeleteId(null)
-    }
-  }
-
-  const toggleRole = (roleId: string) => {
-    setForm(prev => ({
-      ...prev,
-      roleIds: prev.roleIds.includes(roleId)
-        ? prev.roleIds.filter(id => id !== roleId)
-        : [...prev.roleIds, roleId],
-    }))
-  }
+  const columns: Column<User>[] = [
+    { key: 'name', header: t('users.colName'), role: 'title', cell: (user) => user.name },
+    { key: 'email', header: t('users.colEmail'), cell: (user) => user.email, className: 'text-muted-foreground md:max-w-64 md:break-words' },
+    {
+      key: 'tenantRole',
+      header: t('experience.orgRole'),
+      cell: (user) => <Badge variant={user.tenantRole === 'member' ? 'outline' : 'tone'}>{t(roleLabelKeys[user.tenantRole])}</Badge>,
+    },
+    {
+      key: 'roles',
+      header: t('users.colRoles'),
+      cell: (user) =>
+        user.roles.length > 0 ? (
+          <span className="flex flex-wrap justify-end gap-1 md:justify-start">
+            {user.roles.map(({ role }) => <Badge key={role.id} variant="secondary">{role.name}</Badge>)}
+          </span>
+        ) : null,
+    },
+    {
+      key: 'status',
+      header: t('users.colStatus'),
+      cell: (user) => <Badge variant={user.status ? 'success' : 'secondary'}>{t(user.status ? 'common.enabled' : 'common.disabled')}</Badge>,
+    },
+    {
+      key: 'createdAt',
+      header: t('common.createdAt'),
+      cell: (user) => new Date(user.createdAt).toLocaleDateString(locale === 'zh' ? 'zh-CN' : 'en-US'),
+      className: 'whitespace-nowrap text-muted-foreground md:max-xl:hidden',
+    },
+    {
+      key: 'actions',
+      header: t('common.operation'),
+      role: 'actions',
+      cell: (user) => (
+        <RowActions
+          detach
+          name={user.name}
+          canEdit={canEdit}
+          canDelete={canDelete && user.tenantRole !== 'owner'}
+          deleteLabel={t('experience.remove')}
+          onEdit={() => {
+            setEditing(user)
+            editor.edit(user.id, {
+              name: user.name,
+              email: user.email,
+              password: '',
+              status: user.status,
+              roleIds: user.roles.map(({ role }) => role.id),
+              tenantRole: user.tenantRole === 'owner' ? undefined : user.tenantRole,
+            })
+          }}
+          onDelete={() => setRemoving(user)}
+        />
+      ),
+    },
+  ]
 
   return (
-    <PageShell mainVariant="wide">
-      <PageHeader
-        title={t('users.title')}
-        description={t('users.subtitle')}
-        actions={
-          <Button className="w-full shrink-0 sm:w-auto" disabled={!canCreate} title={!canCreate ? t('experience.readOnly') : undefined} onClick={openCreate}>
-            <Plus className="mr-2 h-4 w-4" /> {t('users.create')}
-          </Button>
-        }
-      />
+    <PageShell>
+      <PageHeader title={t('users.title')} description={t('users.subtitle')} actions={createButton} />
 
       <Card>
         <CardHeader>
-          <CardToolbar>
-            <div className="relative min-w-0 max-w-full flex-1 sm:max-w-sm">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                placeholder={t('users.searchPlaceholder')}
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                className="pl-9"
-              />
-            </div>
-            <Button variant="outline" onClick={fetchUsers}>{t('common.search')}</Button>
-          </CardToolbar>
+          <SearchInput value={search} onChange={setSearch} label={t('users.searchPlaceholder')} />
         </CardHeader>
         <CardContent>
-          <div className="app-data-table app-data-table--comfortable overflow-x-auto">
-            <table className="w-full min-w-[40rem] text-sm">
-              <thead>
-                <tr className="border-b border-border">
-                  <th className="app-table-head">{t('users.colName')}</th>
-                  <th className="app-table-head">{t('users.colEmail')}</th>
-                  <th className="app-table-head">{t('experience.orgRole')}</th>
-                  <th className="app-table-head">{t('users.colRoles')}</th>
-                  <th className="app-table-head">{t('users.colStatus')}</th>
-                  <th className="app-table-head">{t('common.createdAt')}</th>
-                  <th className="app-table-head app-table-head-end">{t('common.operation')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loading ? (
-                  <tr><td colSpan={7} className="py-8 text-center text-muted-foreground">{t('common.loading')}</td></tr>
-                ) : users.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="p-0">
-                      <div className="flex flex-col items-center justify-center gap-4 px-6 py-14 text-center sm:py-16">
-                        <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                          <Users className="h-5 w-5" aria-hidden />
-                        </div>
-                        <div className="max-w-sm space-y-2">
-                          <p className="text-base font-semibold text-foreground">{t(search.trim() ? 'experience.noResults' : 'users.emptyTitle')}</p>
-                          <p className="text-sm leading-relaxed text-muted-foreground">{t(search.trim() ? 'experience.searchHint' : 'users.emptyDesc')}</p>
-                        </div>
-                        {search.trim() ? <Button variant="outline" onClick={() => setSearch('')}>{t('experience.clearSearch')}</Button> : (
-                        <Button type="button" disabled={!canCreate} title={!canCreate ? t('experience.readOnly') : undefined} onClick={openCreate} className="gap-2">
-                          <Plus className="h-4 w-4" />
-                          {t('users.emptyCta')}
-                        </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ) : users.map(user => (
-                  <tr key={user.id} className="border-b border-border hover:bg-muted/50">
-                    <td className="app-table-cell font-medium">{user.name}</td>
-                    <td className="app-table-cell text-muted-foreground">{user.email}</td>
-                    <td className="app-table-cell">{t(`organizationsCurrent.members.role${user.tenantRole === 'owner' ? 'Owner' : user.tenantRole === 'admin' ? 'Admin' : 'Member'}`)}</td>
-                    <td className="app-table-cell">
-                      <div className="flex flex-wrap gap-1">
-                        {user.roles.map(r => (
-                          <Badge key={r.role.id} variant="secondary">{r.role.name}</Badge>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="app-table-cell">
-                      <Badge variant={user.status ? 'default' : 'secondary'}>
-                        {user.status ? t('common.enabled') : t('common.disabled')}
-                      </Badge>
-                    </td>
-                    <td className="app-table-cell text-muted-foreground">
-                      {new Date(user.createdAt).toLocaleDateString(dateLocale)}
-                    </td>
-                    <td className="app-table-cell app-table-cell-end">
-                      <div className="app-row-actions">
-                        <Button variant="ghost" size="sm" aria-label={t('experience.edit') + ' ' + user.name} disabled={!canEdit} title={!canEdit ? t('experience.readOnly') : undefined} onClick={() => openEdit(user)}>
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button variant="ghost" size="sm" aria-label={t('experience.remove') + ' ' + user.name} disabled={!canDelete || user.tenantRole === 'owner'} title={!canDelete ? t('experience.readOnly') : undefined} onClick={() => setDeleteId(user.id)}>
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          {failed ? (
+            <LoadFailed onRetry={reload} />
+          ) : !users ? (
+            <ListSkeleton />
+          ) : users.length > 0 ? (
+            <DataTable label={t('users.title')} columns={columns} rows={users} rowKey={(user) => user.id} busy={loading} />
+          ) : query ? (
+            <NoResults onClear={() => setSearch('')} />
+          ) : (
+            <StatePanel icon={Users} title={t('users.emptyTitle')} description={t('users.emptyDesc')} action={canCreate ? createButton : null} />
+          )}
         </CardContent>
       </Card>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-lg sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle>{editUser ? t('users.editTitle') : t('users.createTitle')}</DialogTitle>
-          </DialogHeader>
-          <div className="app-dialog-body">
-            <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">{t('experience.accountScope')}</p>
-            {editUser && editUser.tenantRole !== 'owner' && <div className="app-form-field">
-              <Label htmlFor="governance-role">{t('experience.orgRole')}</Label>
-              <select id="governance-role" className="h-10 rounded-md border bg-background px-3" value={form.tenantRole || 'member'} onChange={e => setForm(p => ({ ...p, tenantRole: e.target.value as 'admin' | 'member' }))}>
-                <option value="member">{t('organizationsCurrent.members.roleMember')}</option>
-                <option value="admin">{t('organizationsCurrent.members.roleAdmin')}</option>
-              </select>
-            </div>}
-            <div className="app-form-field">
-              <Label htmlFor="name">{t('users.colName')}</Label>
-              <Input id="name" value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} />
-            </div>
-            <div className="app-form-field">
-              <Label htmlFor="email">{t('users.colEmail')}</Label>
-              <Input id="email" type="email" value={form.email} onChange={e => setForm(p => ({ ...p, email: e.target.value }))} />
-            </div>
-            <div className="app-form-field">
-              <Label htmlFor="password">{editUser ? t('common.optionalPassword') : t('common.password')}</Label>
-              <Input id="password" type="password" value={form.password} onChange={e => setForm(p => ({ ...p, password: e.target.value }))} />
-            </div>
-            <div className="flex items-center gap-2 pt-0.5">
-              <Checkbox
-                id="status"
-                checked={form.status}
-                onCheckedChange={checked => setForm(p => ({ ...p, status: !!checked }))}
-              />
-              <Label htmlFor="status" className="inline cursor-pointer">{t('common.enabled')}</Label>
-            </div>
-            <div className="app-form-field">
-              <Label>{t('users.assignRoles')}</Label>
-              <div className="app-picker-grid">
-                {roles.map(role => (
-                  <div key={role.id} className="app-picker-item">
-                    <Checkbox
-                      id={`role-${role.id}`}
-                      checked={form.roleIds.includes(role.id)}
-                      onCheckedChange={() => toggleRole(role.id)}
-                    />
-                    <Label
-                      htmlFor={`role-${role.id}`}
-                      className="inline min-w-0 flex-1 cursor-pointer font-normal leading-snug text-foreground"
-                    >
-                      {role.name}
-                    </Label>
-                  </div>
-                ))}
-                {roles.length === 0 && (
-                  <p className="col-span-full py-6 text-center text-sm text-muted-foreground">{t('users.noRoles')}</p>
-                )}
+      <FormDialog
+        {...editor.dialog}
+        title={t(editor.id ? 'users.editTitle' : 'users.createTitle')}
+        submitLabel={t(editor.id ? 'ui.saveChanges' : 'ui.createMember')}
+      >
+        <p className="rounded-xl bg-muted px-4 py-3 text-sm leading-[1.375rem] text-muted-foreground">
+          {t(identityLocked ? 'ui.identityLocked' : 'experience.accountScope')}
+        </p>
+        <Field label={t('users.colName')} error={errors.name} required>
+          {(control) => <Input {...control} disabled={identityLocked} value={form.name} onChange={(e) => patch({ name: e.target.value })} />}
+        </Field>
+        <Field label={t('users.colEmail')} error={errors.email} required>
+          {(control) => <Input {...control} type="email" autoComplete="off" disabled={identityLocked} value={form.email} onChange={(e) => patch({ email: e.target.value })} />}
+        </Field>
+        {identityLocked ? null : (
+          <>
+            <Field label={t(editor.id ? 'common.optionalPassword' : 'common.password')} error={errors.password} required={!editor.id}>
+              {(control) => <PasswordInput {...control} autoComplete="new-password" value={form.password} onChange={(e) => patch({ password: e.target.value })} />}
+            </Field>
+            <div className="flex items-start gap-3">
+              <Checkbox id="user-status" className="mt-0.5" aria-describedby="user-status-hint" checked={form.status} onCheckedChange={(checked) => patch({ status: checked === true })} />
+              <div className="space-y-1">
+                <Label htmlFor="user-status" className="cursor-pointer">{t('common.enabled')}</Label>
+                <p id="user-status-hint" className="text-[0.8125rem] leading-5 text-muted-foreground">{t('ui.enabledHint')}</p>
               </div>
             </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" disabled={saving} onClick={() => setDialogOpen(false)}>{t('common.cancel')}</Button>
-            <Button disabled={saving || (editUser ? !canEdit : !canCreate)} onClick={handleSubmit}>{t(saving ? 'experience.saving' : 'common.save')}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </>
+        )}
+        {form.tenantRole ? (
+          <Field label={t('experience.orgRole')}>
+            {(control) => (
+              <NativeSelect {...control} value={form.tenantRole} onChange={(e) => patch({ tenantRole: e.target.value as 'admin' | 'member' })}>
+                <option value="member">{t(roleLabelKeys.member)}</option>
+                <option value="admin">{t(roleLabelKeys.admin)}</option>
+              </NativeSelect>
+            )}
+          </Field>
+        ) : null}
+        <fieldset className="app-form-field">
+          <legend className="mb-2 text-sm font-medium">{t('users.assignRoles')}</legend>
+          {roles.data && roles.data.length > 0 ? (
+            <div className="app-picker-grid">
+              {roles.data.map((role) => (
+                <label key={role.id} className="app-picker-item">
+                  <Checkbox
+                    checked={form.roleIds.includes(role.id)}
+                    onCheckedChange={(checked) =>
+                      patch({ roleIds: checked === true ? [...form.roleIds, role.id] : form.roleIds.filter((id) => id !== role.id) })
+                    }
+                  />
+                  <span className="min-w-0 break-words">{role.name}</span>
+                </label>
+              ))}
+            </div>
+          ) : (
+            <p className="rounded-xl bg-muted px-4 py-6 text-center text-sm text-muted-foreground">
+              {t(roles.failed ? 'ui.loadFailTitle' : roles.data ? 'users.noRoles' : 'common.loading')}
+            </p>
+          )}
+        </fieldset>
+      </FormDialog>
 
-      <AlertDialog open={!!deleteId} onOpenChange={open => !open && setDeleteId(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('experience.remove')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('users.deleteConfirm', { name: users.find(user => user.id === deleteId)?.name || '' })}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction disabled={removing || !canDelete} onClick={handleDelete} className="bg-red-600 hover:bg-red-700">{t('experience.remove')}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        confirmation={removing && {
+          title: t('experience.remove'),
+          description: t('users.deleteConfirm', { name: removing.name }),
+          action: t('experience.remove'),
+          busyAction: t('ui.removing'),
+        }}
+        onClose={() => setRemoving(null)}
+        onConfirm={async () => {
+          await requestJson(`/api/users/${removing?.id}`, { method: 'DELETE' })
+          toast({ title: t('users.deleted') })
+          reload()
+        }}
+      />
     </PageShell>
   )
 }

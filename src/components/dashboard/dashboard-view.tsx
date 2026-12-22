@@ -5,24 +5,17 @@ import { useSession } from 'next-auth/react'
 import { SIDEBAR_NAV_ACCESS, sidebarTenantLinkVisible } from '@/lib/tenant-dashboard-nav-permissions'
 import { PageShell, PageHeader } from '@/components/layout/page-shell'
 import { useI18n } from '@/i18n/context'
-import { Users, Shield, Key, AppWindow, type LucideIcon } from 'lucide-react'
-
-type Stat = {
-  titleKey: string
-  value: number
-  icon: LucideIcon
-}
+import { sectionForPath } from '@/components/layout/nav-config'
+import { ChevronRight } from 'lucide-react'
 
 export function DashboardView({
   tenantName,
-  tenantSlug,
   userCount,
   roleCount,
   permissionCount,
   appCount,
 }: {
   tenantName: string
-  tenantSlug: string
   userCount: number
   roleCount: number
   permissionCount: number
@@ -40,67 +33,55 @@ export function DashboardView({
     return row && sidebarTenantLinkVisible(row, session)
   })
 
-  const stats: Stat[] = [
-    { titleKey: 'dashboard.statUsers', value: userCount, icon: Users },
-    { titleKey: 'dashboard.statRoles', value: roleCount, icon: Shield },
-    { titleKey: 'dashboard.statPermissions', value: permissionCount, icon: Key },
-    { titleKey: 'dashboard.statApps', value: appCount, icon: AppWindow },
+  const stats = [
+    { titleKey: 'dashboard.statUsers', value: userCount, href: '/users' },
+    { titleKey: 'dashboard.statApps', value: appCount, href: '/applications' },
+    { titleKey: 'dashboard.statRoles', value: roleCount, href: '/roles' },
+    { titleKey: 'dashboard.statPermissions', value: permissionCount, href: '/permissions' },
   ]
 
   return (
-    <PageShell density="comfortable">
+    <PageShell>
       <PageHeader
-        title={t('dashboard.title')}
-        description={
-          tenantName ? (
-            <div className="space-y-1">
-              <p className="app-page-desc">{t('dashboard.subtitle')}</p>
-              <p className="text-sm font-medium text-foreground">
-                {t('dashboard.contextLine', { name: tenantName, slug: tenantSlug })}
-              </p>
-            </div>
-          ) : (
-            t('dashboard.subtitle')
-          )
-        }
+        title={tenantName || t('dashboard.title')}
+        description={t('dashboard.subtitle')}
       />
 
-      <section aria-labelledby="next-actions" className="space-y-4">
-        <h2 id="next-actions" className="text-lg font-semibold">{t('experience.nextTitle')}</h2>
-        <div className="grid gap-4 sm:grid-cols-2">
-          {tasks.map(task => <Link key={task.href} href={task.href} className="rounded-xl border bg-card p-5 transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary">
-            <h3 className="font-medium">{t(`experience.${task.key}`)}</h3>
-            <p className="mt-2 text-sm text-muted-foreground">{t(`experience.${task.key}Desc`)}</p>
-          </Link>)}
-        </div>
-      </section>
-      <div className="app-grid-stats">
+      <dl className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         {stats.map((stat) => {
-          const Icon = stat.icon
+          const { icon: Icon, tone } = sectionForPath(stat.href)
           return (
-            <div
-              key={stat.titleKey}
-              className="relative overflow-hidden rounded-2xl border border-border/40 bg-card p-5 pl-5 shadow-card ring-1 ring-black/[0.03] sm:p-6 sm:pl-6"
-            >
-              <div
-                className="pointer-events-none absolute bottom-4 left-0 top-4 w-1 rounded-full bg-foreground/25"
-                aria-hidden
-              />
-              <div className="relative flex items-start justify-between gap-3 pl-3">
-                <div className="min-w-0 space-y-2">
-                  <p className="text-sm font-medium text-muted-foreground">{t(stat.titleKey)}</p>
-                  <p className="text-3xl font-bold tracking-tight text-foreground tabular-nums sm:text-4xl">
-                    {stat.value}
-                  </p>
-                </div>
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-                  <Icon className="h-5 w-5" />
-                </div>
-              </div>
+            <div key={stat.titleKey} data-tone={tone} className="soft-card flex flex-col gap-3 p-4 sm:p-5">
+              <dt className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
+                {t(stat.titleKey)}
+                <Icon className="size-5 shrink-0 text-tone" aria-hidden />
+              </dt>
+              <dd className="text-3xl font-semibold tabular-nums leading-9">{stat.value}</dd>
             </div>
           )
         })}
-      </div>
+      </dl>
+
+      {tasks.length > 0 ? (
+        <section aria-labelledby="next-actions" className="space-y-3">
+          <h2 id="next-actions" className="text-base font-semibold leading-6">{t('experience.nextTitle')}</h2>
+          <div className="grid gap-3 sm:gap-4 md:grid-cols-2">
+            {tasks.map((task) => {
+              const { icon: Icon, tone } = sectionForPath(task.href.split('?')[0])
+              return (
+                <Link key={task.href} href={task.href} data-tone={tone} className="soft-card app-card-link flex items-center gap-4 p-4 sm:p-5">
+                  <span className="app-tone-tile size-11"><Icon className="size-5" aria-hidden /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium">{t(`experience.${task.key}`)}</span>
+                    <span className="mt-0.5 block text-sm leading-[1.375rem] text-muted-foreground">{t(`experience.${task.key}Desc`)}</span>
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                </Link>
+              )
+            })}
+          </div>
+        </section>
+      ) : null}
     </PageShell>
   )
 }

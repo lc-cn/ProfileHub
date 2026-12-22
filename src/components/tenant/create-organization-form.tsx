@@ -100,7 +100,7 @@ export function CreateOrganizationForm({
       <div className={className} role="region" aria-label={t('org.selfServiceOffTitle')}>
         <p className="text-sm font-medium text-foreground">{t('org.selfServiceOffTitle')}</p>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{t('org.selfServiceOffBody')}</p>
-        <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+        <p className="mt-3 text-[0.8125rem] leading-5 text-muted-foreground">
           {t('org.selfServiceOffHint')}
         </p>
       </div>
@@ -109,8 +109,8 @@ export function CreateOrganizationForm({
 
   return (
     <form onSubmit={onSubmit} className={className}>
-      <div className="space-y-4">
-        <div className="space-y-2">
+      <div className="app-form-stack">
+        <div className="app-form-field">
           <Label htmlFor="org-name">{t('org.nameLabel')}</Label>
           <Input
             id="org-name"
@@ -123,7 +123,7 @@ export function CreateOrganizationForm({
             disabled={submitting}
           />
         </div>
-        <div className="space-y-2">
+        <div className="app-form-field">
           <Label htmlFor="org-slug">
             {t('org.slugLabel')} <span className="font-normal text-muted-foreground">{t('org.slugOptional')}</span>
           </Label>
@@ -140,11 +140,11 @@ export function CreateOrganizationForm({
           />
         </div>
         {error ? (
-          <p className="text-sm text-destructive" role="alert">
+          <p className="rounded-xl bg-danger-soft px-4 py-3 text-sm text-danger" role="alert">
             {error}
           </p>
         ) : null}
-        <Button type="submit" className="w-full sm:w-auto" disabled={submitting}>
+        <Button type="submit" className="w-full sm:w-auto sm:self-start" loading={submitting}>
           {submitting ? t('org.submitting') : t('org.submit')}
         </Button>
       </div>

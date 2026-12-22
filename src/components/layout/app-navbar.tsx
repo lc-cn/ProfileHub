@@ -2,10 +2,10 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Menu, Moon, Sun, Monitor, User, LogOut, CircleUser, Building2, Check, Landmark, Plus } from 'lucide-react'
-import { useTheme } from 'next-themes'
+import { Menu, User, LogOut, CircleUser, Building2, Check, ChevronsUpDown, Landmark, Plus } from 'lucide-react'
 import { useSession, signOut } from 'next-auth/react'
 import { useEffect, useId, useMemo, useState } from 'react'
+import { Preferences } from '@/components/layout/preferences'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -17,10 +17,9 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import { useI18n, type Locale } from '@/i18n/context'
+import { useI18n } from '@/i18n/context'
+import { useToast } from '@/hooks/use-toast'
 import { SIDEBAR_NAV_ACCESS, sidebarTenantLinkVisible } from '@/lib/tenant-dashboard-nav-permissions'
-
-const locales: Locale[] = ['zh', 'en']
 
 type AppNavbarProps = {
   onOpenMobileNav?: () => void
@@ -28,18 +27,13 @@ type AppNavbarProps = {
 
 export function AppNavbar({ onOpenMobileNav }: AppNavbarProps) {
   const router = useRouter()
-  const { theme, setTheme } = useTheme()
-  const { locale, setLocale, t } = useI18n()
+  const { t } = useI18n()
+  const { toast } = useToast()
   const { data: session, status, update } = useSession()
-  const [mounted, setMounted] = useState(false)
   const [tenants, setTenants] = useState<{ id: string; name: string; slug: string }[]>([])
   const [allowSelfServiceCreate, setAllowSelfServiceCreate] = useState(false)
   const [tenantFilter, setTenantFilter] = useState('')
   const tenantMenuTitleId = useId()
-
-  useEffect(() => {
-    setMounted(true)
-  }, [])
 
   useEffect(() => {
     if (status !== 'authenticated') return
@@ -56,7 +50,7 @@ export function AppNavbar({ onOpenMobileNav }: AppNavbarProps) {
     return () => {
       cancelled = true
     }
-  }, [status])
+  }, [status, session?.currentTenantId])
 
   const currentTenant = tenants.find((x) => x.id === session?.currentTenantId)
   const tenantLabel = currentTenant?.name ?? session?.currentTenantId ?? '—'
@@ -73,31 +67,33 @@ export function AppNavbar({ onOpenMobileNav }: AppNavbarProps) {
   }, [tenants, tenantFilter])
 
   async function switchTenant(tenantId: string) {
-    await update({ currentTenantId: tenantId })
-    router.refresh()
+    if (tenantId === session?.currentTenantId) return
+    try {
+      await update({ currentTenantId: tenantId })
+      router.refresh()
+    } catch {
+      toast({ title: t('ui.switchFailed'), variant: 'destructive' })
+    }
   }
 
   const showTenantMenu =
     status === 'authenticated' && session?.user && (tenants.length > 0 || allowSelfServiceCreate)
 
   return (
-    <header className="flex h-12 w-full shrink-0 items-center gap-2 border-b border-indigo-200/20 bg-card/90 px-2 shadow-[0_1px_0_rgb(49_46_129/0.06),inset_0_1px_0_rgb(255_255_255/0.65)] backdrop-blur-xl sm:gap-3 sm:px-4 dark:border-white/[0.06] dark:bg-card/85 dark:shadow-[0_1px_0_rgb(0_0_0/0.35)]">
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="h-9 w-9 shrink-0 md:hidden"
-        onClick={onOpenMobileNav}
-        aria-label={t('common.openMenu')}
-      >
-        <Menu className="h-4 w-4" />
-      </Button>
+    <header className="sticky top-0 z-30 px-2 pt-2 sm:px-4 lg:px-3 lg:pt-3">
+      <div className="glass flex h-14 items-center gap-1.5 rounded-3xl px-1.5 sm:gap-2 sm:px-2.5">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="rounded-full lg:hidden"
+          onClick={onOpenMobileNav}
+          aria-label={t('common.openMenu')}
+        >
+          <Menu className="size-5" aria-hidden />
+        </Button>
 
-      <div className="flex min-w-0 flex-1 items-center justify-end gap-1 sm:gap-1.5">
-        {!mounted ? (
-          <div className="h-8 w-28 shrink-0 sm:w-32" aria-hidden />
-        ) : (
-          <>
+        <div className="flex min-w-0 flex-1 items-center gap-2">
             {showTenantMenu ? (
               <>
                 <DropdownMenu
@@ -108,20 +104,19 @@ export function AppNavbar({ onOpenMobileNav }: AppNavbarProps) {
                   <DropdownMenuTrigger asChild>
                     <Button
                       type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-8 max-w-[11rem] shrink gap-1.5 px-2 font-normal sm:max-w-[14rem]"
-                      aria-label={t('nav.tenantSwitcher')}
-                      aria-haspopup="menu"
+                      variant="ghost"
+                      className="min-w-0 max-w-full shrink rounded-full px-3 sm:max-w-72"
+                      aria-label={`${t('nav.tenantSwitcher')}: ${tenantLabel}`}
                     >
-                      <Building2 className="h-3.5 w-3.5 shrink-0 opacity-80" />
-                      <span className="truncate text-xs sm:text-sm">
+                      <Building2 className="size-4 text-jade" aria-hidden />
+                      <span className="truncate">
                         {tenants.length === 0 ? t('nav.createOrganizationShort') : tenantLabel}
                       </span>
+                      <ChevronsUpDown className="size-3.5 text-muted-foreground" aria-hidden />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
-                    align="end"
+                    align="start"
                     className="w-72 max-w-[calc(100vw-1rem)] p-0"
                     aria-labelledby={tenantMenuTitleId}
                   >
@@ -132,7 +127,7 @@ export function AppNavbar({ onOpenMobileNav }: AppNavbarProps) {
                     </div>
                     {tenants.length > 0 ? (
                       <div
-                        className="border-b border-border/80 px-3 pb-2 pt-1"
+                        className="border-b border-border px-3 pb-2 pt-1"
                         onPointerDown={(e) => e.preventDefault()}
                       >
                         <Input
@@ -141,7 +136,7 @@ export function AppNavbar({ onOpenMobileNav }: AppNavbarProps) {
                           onKeyDown={(e) => e.stopPropagation()}
                           placeholder={t('nav.findOrganizationPlaceholder')}
                           aria-label={t('nav.findOrganizationPlaceholder')}
-                          className="h-9 rounded-lg text-sm"
+                          
                           autoComplete="off"
                         />
                       </div>
@@ -160,19 +155,19 @@ export function AppNavbar({ onOpenMobileNav }: AppNavbarProps) {
                               aria-current={isCurrent ? 'true' : undefined}
                               className={cn(
                                 'cursor-pointer gap-2 rounded-lg',
-                                isCurrent && 'bg-muted/60 font-medium'
+                                isCurrent && 'bg-jade-soft font-medium text-jade'
                               )}
                               onSelect={() => {
                                 void switchTenant(ten.id)
                               }}
                             >
                               {isCurrent ? (
-                                <Check className="h-4 w-4 shrink-0 text-foreground opacity-80" aria-hidden />
+                                <Check className="h-4 w-4 shrink-0" aria-hidden />
                               ) : (
                                 <span className="inline-block w-4 shrink-0" aria-hidden />
                               )}
                               <span className="min-w-0 flex-1 truncate">{ten.name}</span>
-                              <span className="text-muted-foreground shrink-0 font-mono text-[10px]">
+                              <span className="max-w-24 shrink-0 truncate font-mono text-xs text-muted-foreground">
                                 {ten.slug}
                               </span>
                             </DropdownMenuItem>
@@ -205,83 +200,26 @@ export function AppNavbar({ onOpenMobileNav }: AppNavbarProps) {
                     ) : null}
                   </DropdownMenuContent>
                 </DropdownMenu>
-                <div className="mx-0.5 h-4 w-px shrink-0 bg-border" aria-hidden />
               </>
             ) : null}
+        </div>
 
-            <div className="flex items-center rounded-lg border border-border/50 bg-muted/50 p-0.5 shadow-inner">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className={cn('h-7 w-7', theme === 'light' && 'bg-background shadow-sm')}
-                onClick={() => setTheme('light')}
-                aria-pressed={theme === 'light'}
-                title={t('common.themeLight')}
-              >
-                <Sun className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className={cn('h-7 w-7', theme === 'dark' && 'bg-background shadow-sm')}
-                onClick={() => setTheme('dark')}
-                aria-pressed={theme === 'dark'}
-                title={t('common.themeDark')}
-              >
-                <Moon className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className={cn('h-7 w-7', theme === 'system' && 'bg-background shadow-sm')}
-                onClick={() => setTheme('system')}
-                aria-pressed={theme === 'system'}
-                title={t('common.themeSystem')}
-              >
-                <Monitor className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-
-            <div className="mx-0.5 h-4 w-px shrink-0 bg-border" aria-hidden />
-
-            <div className="flex items-center rounded-lg border border-border/50 bg-muted/50 p-0.5 shadow-inner">
-              {locales.map((code) => (
-                <Button
-                  key={code}
-                  type="button"
-                  variant="ghost"
-                  className={cn(
-                    'h-7 min-w-[1.75rem] px-1.5 text-xs font-medium sm:min-w-7 sm:px-2',
-                    locale === code && 'bg-background shadow-sm'
-                  )}
-                  onClick={() => setLocale(code)}
-                  aria-pressed={locale === code}
-                  title={code === 'zh' ? t('common.localeZh') : t('common.localeEn')}
-                >
-                  {code === 'zh' ? '中' : 'EN'}
-                </Button>
-              ))}
-            </div>
-
+        <Preferences className="hidden sm:flex" />
             {status === 'authenticated' && session?.user ? (
               <>
-                <div className="mx-0.5 h-4 w-px shrink-0 bg-border" aria-hidden />
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="h-9 w-9 shrink-0 rounded-full"
+                      className="rounded-full bg-rose-soft text-rose hover:bg-rose-soft"
                       aria-label={t('nav.openUserMenu')}
                     >
-                      <User className="h-4 w-4" />
+                      {session.user.name ? <span className="text-sm font-semibold" aria-hidden>{Array.from(session.user.name)[0]}</span> : <User className="size-4" aria-hidden />}
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-56">
+                  <DropdownMenuContent align="end" className="w-60">
                     <DropdownMenuLabel className="font-normal">
                       <div className="flex flex-col space-y-1">
                         {session.user.name ? (
@@ -302,8 +240,11 @@ export function AppNavbar({ onOpenMobileNav }: AppNavbarProps) {
                         {t('nav.profile')}
                       </Link>
                     </DropdownMenuItem>
+                    <div className="px-2.5 py-2 sm:hidden">
+                      <Preferences />
+                    </div>
                     <DropdownMenuItem
-                      className="cursor-pointer gap-2 text-destructive focus:text-destructive"
+                      className="cursor-pointer gap-2 text-danger"
                       onSelect={() => signOut({ callbackUrl: '/login' })}
                     >
                       <LogOut className="h-4 w-4" />
@@ -313,8 +254,6 @@ export function AppNavbar({ onOpenMobileNav }: AppNavbarProps) {
                 </DropdownMenu>
               </>
             ) : null}
-          </>
-        )}
       </div>
     </header>
   )

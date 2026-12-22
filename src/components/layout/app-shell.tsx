@@ -1,61 +1,53 @@
 'use client'
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { usePathname } from 'next/navigation'
+import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { Sidebar } from '@/components/layout/sidebar'
 import { SidebarNav } from '@/components/layout/sidebar-nav'
 import { AppNavbar } from '@/components/layout/app-navbar'
 import { MfaEncouragementBanner } from '@/components/layout/mfa-encouragement-banner'
+import { sectionForPath } from '@/components/layout/nav-config'
+import { DialogOverlay } from '@/components/ui/dialog'
 import { useSidebarCollapsed } from '@/hooks/use-sidebar-collapsed'
+import { useI18n } from '@/i18n/context'
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const { t } = useI18n()
   const pathname = usePathname()
   const { effectiveCollapsed, toggleCollapsed } = useSidebarCollapsed()
-
-  useEffect(() => {
-    setMobileNavOpen(false)
-  }, [pathname])
-
-  useEffect(() => {
-    if (!mobileNavOpen) return
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.body.style.overflow = prev
-    }
-  }, [mobileNavOpen])
+  // 记住抽屉是在哪个页面打开的，换页后自然关闭
+  const [navOpenAt, setNavOpenAt] = useState<string | null>(null)
+  const closeNav = () => setNavOpenAt(null)
 
   return (
-    <div className="flex h-dvh max-h-dvh min-h-0 min-w-0 overflow-hidden bg-transparent">
+    <div className="flex h-dvh min-w-0 overflow-clip">
+      <a
+        href="#main-content"
+        className="sr-only z-[60] rounded-lg bg-card px-4 py-2 text-sm font-medium focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+      >
+        {t('ui.skipToContent')}
+      </a>
       <Sidebar collapsed={effectiveCollapsed} onToggleCollapsed={toggleCollapsed} />
 
-      {mobileNavOpen ? (
-        <>
-          <button
-            type="button"
-            className="fixed inset-0 z-40 bg-[hsl(var(--overlay)/0.35)] backdrop-blur-sm md:hidden dark:bg-[hsl(var(--overlay)/0.5)]"
-            aria-label="backdrop"
-            onClick={() => setMobileNavOpen(false)}
-          />
-          <aside
-            className="fixed left-0 top-0 z-50 flex h-[100dvh] max-h-[100dvh] min-h-0 w-[min(20rem,88vw)] max-w-full flex-col overflow-hidden border-r border-indigo-200/30 bg-gradient-to-b from-card via-card to-indigo-50/[0.2] shadow-float ring-1 ring-indigo-950/[0.05] dark:border-indigo-500/10 dark:from-card dark:via-card dark:to-violet-950/25 dark:ring-white/10 md:hidden"
-            role="dialog"
-            aria-modal="true"
+      <DialogPrimitive.Root open={navOpenAt === pathname} onOpenChange={(open) => setNavOpenAt(open ? pathname : null)}>
+        <DialogPrimitive.Portal>
+          <DialogOverlay className="lg:hidden" />
+          <DialogPrimitive.Content
+            aria-describedby={undefined}
+            className="glass glass-strong fixed inset-y-2 left-2 z-50 flex w-[min(19rem,calc(100vw-4rem))] flex-col overflow-hidden rounded-3xl shadow-float duration-220 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left data-[state=closed]:duration-120 lg:hidden"
           >
-            <SidebarNav
-              showCloseButton
-              onClose={() => setMobileNavOpen(false)}
-              onLinkClick={() => setMobileNavOpen(false)}
-            />
-          </aside>
-        </>
-      ) : null}
+            <DialogPrimitive.Title className="sr-only">{t('ui.mainNav')}</DialogPrimitive.Title>
+            <SidebarNav onClose={closeNav} onLinkClick={closeNav} />
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <AppNavbar onOpenMobileNav={() => setMobileNavOpen(true)} />
-        <MfaEncouragementBanner />
-        <main className="relative min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto scroll-smooth overscroll-y-contain bg-gradient-to-b from-transparent via-transparent to-indigo-50/[0.12] [scrollbar-gutter:stable] dark:to-violet-950/10">
+      {/* 顶栏放在滚动容器内，内容从玻璃下方滚过 */}
+      <div className="relative min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain scroll-pb-36 scroll-pt-20 [scrollbar-gutter:stable]">
+        <AppNavbar onOpenMobileNav={() => setNavOpenAt(pathname)} />
+        <main id="main-content" tabIndex={-1} data-tone={sectionForPath(pathname).tone} className="min-w-0 outline-none">
+          <MfaEncouragementBanner />
           {children}
         </main>
       </div>

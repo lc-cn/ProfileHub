@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react'
 import type { Metadata } from 'next'
 import { getOAuthIssuer } from '@/lib/oauth2/issuer'
 import { OAuth2DocsToc } from './oauth2-toc'
@@ -10,7 +11,7 @@ export const metadata: Metadata = {
 
 function Code({ children }: { children: React.ReactNode }) {
   return (
-    <code className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-px font-mono text-[0.8125rem] font-medium text-foreground">
+    <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem] font-medium text-foreground">
       {children}
     </code>
   )
@@ -20,7 +21,7 @@ function H2({ id, children }: { id: string; children: React.ReactNode }) {
   return (
     <h2
       id={id}
-      className="scroll-mt-28 border-b border-border/55 pb-3 text-xl font-semibold tracking-tight text-foreground sm:text-2xl sm:leading-snug"
+      className="scroll-mt-28 border-b border-border pb-3 text-xl font-semibold text-foreground sm:text-2xl sm:leading-snug"
     >
       {children}
     </h2>
@@ -29,7 +30,7 @@ function H2({ id, children }: { id: string; children: React.ReactNode }) {
 
 function H3({ id, children }: { id: string; children: React.ReactNode }) {
   return (
-    <h3 id={id} className="scroll-mt-24 pt-1 text-base font-semibold tracking-tight text-foreground sm:text-lg">
+    <h3 id={id} className="scroll-mt-24 pt-1 text-base font-semibold text-foreground sm:text-lg">
       {children}
     </h3>
   )
@@ -47,7 +48,7 @@ export default async function OAuth2DocsPage() {
   return (
     <div className="docs-doc-shell">
       <div className="docs-doc-grid">
-        <aside className="hidden min-w-0 border-border/50 lg:block lg:border-r lg:pr-8">
+        <aside className="hidden min-w-0 border-border lg:block lg:border-r lg:pr-8">
           <div className="sticky top-[5.25rem] max-h-[min(32rem,calc(100dvh-6rem))] overflow-y-auto overscroll-contain pb-8 [-webkit-overflow-scrolling:touch]">
             <p className="docs-toc-heading">本页内容</p>
             <OAuth2DocsToc />
@@ -55,21 +56,18 @@ export default async function OAuth2DocsPage() {
         </aside>
 
         <article className="min-w-0 lg:pl-2 xl:pl-4">
-          <details className="group mb-8 overflow-hidden rounded-xl border border-border/60 bg-card/90 shadow-sm lg:hidden">
+          <details className="group soft-card mb-8 lg:hidden">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold text-foreground [&::-webkit-details-marker]:hidden">
               <span>本页目录</span>
-              <span className="text-muted-foreground transition-transform group-open:rotate-180" aria-hidden>
-                ▼
-              </span>
+              <ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden />
             </summary>
-            <div className="border-t border-border/55 px-4 py-4">
+            <div className="border-t border-border px-4 py-4">
               <OAuth2DocsToc />
             </div>
           </details>
 
-          <header className="mb-10 space-y-5 border-b border-border/45 pb-10">
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">Integration · Public</p>
-            <h1 className="text-[1.75rem] font-bold tracking-tight text-foreground sm:text-[2rem] sm:leading-snug lg:text-[2.25rem]">
+          <header className="mb-10 space-y-5 border-b border-border pb-10">
+            <h1 className="text-2xl font-semibold leading-9 sm:text-3xl sm:leading-10">
               OAuth2 / OIDC 客户端接入指南
             </h1>
             <p className="text-base leading-relaxed text-muted-foreground">
@@ -468,7 +466,7 @@ export default async function OAuth2DocsPage() {
             </div>
           </dl>
 
-          <div className="rounded-xl border border-border/70 bg-muted/25 p-4 text-xs leading-relaxed text-muted-foreground">
+          <div className="rounded-xl border border-border bg-muted p-4 text-xs leading-relaxed text-muted-foreground">
             <p className="font-semibold text-foreground">免责声明与变更说明</p>
             <p className="mt-2">
               本文档描述本仓库当前版本的典型集成路径；若贵司二次开发调整了路由、端点语义或安全策略，请以<strong className="text-foreground">线上 Discovery 响应与正式发布说明</strong>

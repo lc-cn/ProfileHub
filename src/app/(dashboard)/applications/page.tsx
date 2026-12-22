@@ -1,29 +1,30 @@
 'use client'
 
-import { useState, useEffect, useCallback, startTransition } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
-import { useSession } from 'next-auth/react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardHeader } from '@/components/ui/card'
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
-} from '@/components/ui/dialog'
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
-import { Label } from '@/components/ui/label'
-import { Checkbox } from '@/components/ui/checkbox'
-import { Textarea } from '@/components/ui/textarea'
+import { AppWindow, Plug, Plus } from 'lucide-react'
+import { ConfirmDialog } from '@/components/common/confirm-dialog'
+import { DataTable, type Column } from '@/components/common/data-table'
+import { Field } from '@/components/common/field'
+import { FormDialog } from '@/components/common/form-dialog'
+import { RowActions } from '@/components/common/row-actions'
+import { SearchInput } from '@/components/common/search-input'
+import { ListSkeleton, LoadFailed, NoResults, StatePanel } from '@/components/common/states'
+import { PageHeader, PageShell } from '@/components/layout/page-shell'
 import { useManagementAccess } from '@/components/tenant/management-access'
-import { PermissionCodes as ActionCodes } from '@/lib/permission-codes'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { useRecordForm } from '@/hooks/use-record-form'
+import { useDebounced, useResource } from '@/hooks/use-resource'
 import { useToast } from '@/hooks/use-toast'
 import { useI18n } from '@/i18n/context'
-import { PageShell, PageHeader, CardToolbar } from '@/components/layout/page-shell'
-import { Plus, Pencil, Trash2, Search, Plug } from 'lucide-react'
 import { PermissionCodes } from '@/lib/permission-codes'
+import { requestJson } from '@/lib/request-json'
 import { sessionHasTenantRead } from '@/lib/tenant-dashboard-nav-permissions'
 
 interface Application {
@@ -37,219 +38,146 @@ interface Application {
   features: { id: string; name: string }[]
 }
 
+const emptyForm = { name: '', code: '', description: '', status: true }
+
 export default function ApplicationsPage() {
-  const { data: session } = useSession()
   const { t, locale } = useI18n()
-  const access = useManagementAccess()
-  const canCreate = access.can(ActionCodes.APPLICATION_CREATE)
-  const canEdit = access.can(ActionCodes.APPLICATION_UPDATE)
-  const canDelete = access.can(ActionCodes.APPLICATION_DELETE)
-  const [saving, setSaving] = useState(false)
-  const [removing, setRemoving] = useState(false)
-  const canManageIdp = sessionHasTenantRead(session, PermissionCodes.OAUTH_CLIENT_READ)
-  const [apps, setApps] = useState<Application[]>([])
-  const [search, setSearch] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [deleteId, setDeleteId] = useState<string | null>(null)
-  const [editApp, setEditApp] = useState<Application | null>(null)
-  const [form, setForm] = useState({ name: '', code: '', description: '', status: true })
   const { toast } = useToast()
-  const dateLocale = locale === 'zh' ? 'zh-CN' : 'en-US'
+  const access = useManagementAccess()
+  const canCreate = access.can(PermissionCodes.APPLICATION_CREATE)
+  const canEdit = access.can(PermissionCodes.APPLICATION_UPDATE)
+  const canDelete = access.can(PermissionCodes.APPLICATION_DELETE)
+  const canManageIdp = sessionHasTenantRead(access.session, PermissionCodes.OAUTH_CLIENT_READ)
 
-  const fetchApps = useCallback(async () => {
-    setLoading(true)
-    try {
-      const res = await fetch(`/api/applications?search=${encodeURIComponent(search)}`)
-      if (!res.ok) throw new Error(t('applications.fetchFail'))
-      setApps(await res.json())
-    } catch {
-      toast({ title: t('common.error'), description: t('applications.fetchFail'), variant: 'destructive' })
-    } finally {
-      setLoading(false)
-    }
-  }, [search, toast, t])
+  const [search, setSearch] = useState('')
+  const query = useDebounced(search.trim())
+  const { data: apps, loading, failed, reload } = useResource<Application[]>(`/api/applications?search=${encodeURIComponent(query)}`)
+  const [deleting, setDeleting] = useState<Application | null>(null)
 
-  useEffect(() => {
-    startTransition(() => {
-      void fetchApps()
-    })
-  }, [fetchApps])
+  const { form, errors, patch, ...editor } = useRecordForm({
+    endpoint: '/api/applications',
+    empty: emptyForm,
+    validate: (values) => ({
+      ...(values.name.trim() ? {} : { name: t('ui.required', { field: t('applications.colName') }) }),
+      ...(values.code.trim() ? {} : { code: t('ui.required', { field: t('applications.colCode') }) }),
+    }),
+    onSaved: (id) => {
+      toast({ title: t(id ? 'applications.updated' : 'applications.created') })
+      reload()
+    },
+  })
 
-  const openCreate = () => {
-    setEditApp(null)
-    setForm({ name: '', code: '', description: '', status: true })
-    setDialogOpen(true)
-  }
+  const createButton = (
+    <Button disabled={!canCreate} title={canCreate ? undefined : t('experience.readOnly')} onClick={editor.create}>
+      <Plus className="size-4" aria-hidden />
+      {t('ui.createApp')}
+    </Button>
+  )
 
-  const openEdit = (app: Application) => {
-    setEditApp(app)
-    setForm({ name: app.name, code: app.code, description: app.description || '', status: app.status })
-    setDialogOpen(true)
-  }
-
-  const handleSubmit = async () => {
-    if (saving) return
-    setSaving(true)
-    try {
-      const url = editApp ? `/api/applications/${editApp.id}` : '/api/applications'
-      const res = await fetch(url, {
-        method: editApp ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
-      })
-      if (!res.ok) throw new Error((await res.json()).error)
-      toast({
-        title: t('common.success'),
-        description: editApp ? t('applications.updated') : t('applications.created'),
-      })
-      setDialogOpen(false)
-      fetchApps()
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error)
-      toast({ title: t('common.error'), description: message, variant: 'destructive' })
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleDelete = async () => {
-    if (!deleteId || removing) return
-    setRemoving(true)
-    try {
-      const res = await fetch(`/api/applications/${deleteId}`, { method: 'DELETE' })
-      if (!res.ok) throw new Error(t('applications.deleteFail'))
-      toast({ title: t('common.success'), description: t('applications.deleted') })
-      fetchApps()
-    } catch {
-      toast({ title: t('common.error'), description: t('applications.deleteFail'), variant: 'destructive' })
-    } finally {
-      setRemoving(false)
-      setDeleteId(null)
-    }
-  }
+  const columns: Column<Application>[] = [
+    { key: 'name', header: t('applications.colName'), role: 'title', cell: (app) => app.name },
+    { key: 'code', header: t('applications.colCode'), cell: (app) => app.code, className: 'font-mono text-[0.8125rem] text-muted-foreground' },
+    { key: 'description', header: t('applications.colDesc'), cell: (app) => app.description, className: 'text-muted-foreground md:min-w-40' },
+    { key: 'features', header: t('applications.colFeatures'), numeric: true, cell: (app) => app.features.length },
+    {
+      key: 'status',
+      header: t('applications.colStatus'),
+      cell: (app) => <Badge variant={app.status ? 'success' : 'secondary'}>{t(app.status ? 'common.enabled' : 'common.disabled')}</Badge>,
+    },
+    {
+      key: 'createdAt',
+      header: t('common.createdAt'),
+      cell: (app) => new Date(app.createdAt).toLocaleDateString(locale === 'zh' ? 'zh-CN' : 'en-US'),
+      className: 'whitespace-nowrap text-muted-foreground md:max-xl:hidden',
+    },
+    {
+      key: 'oidc',
+      header: t('applications.colOidc'),
+      cell: (app) =>
+        canManageIdp ? (
+          <Button variant="outline" size="sm" asChild>
+            <Link href={`/applications/${app.id}/idp`} aria-label={`${t(app.oauthClientId ? 'applications.idpManage' : 'applications.idpConfigure')} ${app.name}`}>
+              <Plug className="size-3.5" aria-hidden />
+              {t(app.oauthClientId ? 'applications.idpManage' : 'applications.idpConfigure')}
+            </Link>
+          </Button>
+        ) : null,
+    },
+    {
+      key: 'actions',
+      header: t('common.operation'),
+      role: 'actions',
+      cell: (app) => (
+        <RowActions
+          name={app.name}
+          canEdit={canEdit}
+          canDelete={canDelete}
+          deleteLabel={t('ui.deleteApp')}
+          onEdit={() => editor.edit(app.id, { name: app.name, code: app.code, description: app.description || '', status: app.status })}
+          onDelete={() => setDeleting(app)}
+        />
+      ),
+    },
+  ]
 
   return (
     <PageShell>
-      <PageHeader
-        title={t('applications.title')}
-        description={t('applications.subtitle')}
-        actions={
-          <Button className="w-full shrink-0 sm:w-auto" disabled={!canCreate} title={!canCreate ? t('experience.readOnly') : undefined} onClick={openCreate}>
-            <Plus className="mr-2 h-4 w-4" />
-            {t('applications.create')}
-          </Button>
-        }
-      />
+      <PageHeader title={t('applications.title')} description={t('applications.subtitle')} actions={createButton} />
 
       <Card>
         <CardHeader>
-          <CardToolbar>
-            <div className="relative min-w-0 max-w-full flex-1 sm:max-w-sm">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input placeholder={t('applications.searchPlaceholder')} value={search} onChange={e => setSearch(e.target.value)} className="pl-9" />
-            </div>
-            <Button variant="outline" onClick={fetchApps}>{t('common.search')}</Button>
-          </CardToolbar>
+          <SearchInput value={search} onChange={setSearch} label={t('applications.searchPlaceholder')} />
         </CardHeader>
         <CardContent>
-          <div className="app-data-table overflow-x-auto">
-          <table className="w-full min-w-[40rem] text-sm">
-            <thead>
-              <tr className="border-b border-border">
-                <th className="app-table-head">{t('applications.colName')}</th>
-                <th className="app-table-head">{t('applications.colCode')}</th>
-                <th className="app-table-head">{t('applications.colDesc')}</th>
-                <th className="app-table-head">{t('applications.colFeatures')}</th>
-                <th className="app-table-head">{t('applications.colOidc')}</th>
-                <th className="app-table-head">{t('applications.colStatus')}</th>
-                <th className="app-table-head">{t('common.createdAt')}</th>
-                <th className="app-table-head app-table-head-end">{t('common.operation')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={8} className="py-8 text-center text-muted-foreground">{t('common.loading')}</td></tr>
-              ) : apps.length === 0 ? (
-                <tr><td colSpan={8} className="py-8 text-center text-muted-foreground">{t('common.empty')}</td></tr>
-              ) : apps.map(app => (
-                <tr key={app.id} className="border-b border-border hover:bg-muted/50">
-                  <td className="app-table-cell font-medium">{app.name}</td>
-                  <td className="app-table-cell font-mono text-xs text-muted-foreground">{app.code}</td>
-                  <td className="app-table-cell text-muted-foreground">{app.description || '-'}</td>
-                  <td className="app-table-cell"><Badge variant="outline">{app.features.length}</Badge></td>
-                  <td className="app-table-cell">
-                    {canManageIdp ? (
-                      <Button variant="outline" size="sm" className="h-8 gap-1.5 px-2 text-xs" asChild>
-                        <Link href={`/applications/${app.id}/idp`}>
-                          <Plug className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden />
-                          {app.oauthClientId ? t('applications.idpManage') : t('applications.idpConfigure')}
-                        </Link>
-                      </Button>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">—</span>
-                    )}
-                  </td>
-                  <td className="app-table-cell">
-                    <Badge variant={app.status ? 'default' : 'secondary'}>
-                      {app.status ? t('common.enabled') : t('common.disabled')}
-                    </Badge>
-                  </td>
-                  <td className="app-table-cell text-muted-foreground">{new Date(app.createdAt).toLocaleDateString(dateLocale)}</td>
-                  <td className="app-table-cell app-table-cell-end">
-                    <div className="app-row-actions">
-                      <Button variant="ghost" size="sm" aria-label={t('experience.edit') + ' ' + app.name} disabled={!canEdit} title={!canEdit ? t('experience.readOnly') : undefined} onClick={() => openEdit(app)}><Pencil className="h-4 w-4" /></Button>
-                      <Button variant="ghost" size="sm" aria-label={t('common.delete') + ' ' + app.name} disabled={!canDelete} title={!canDelete ? t('experience.readOnly') : undefined} onClick={() => setDeleteId(app.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
+          {failed ? (
+            <LoadFailed onRetry={reload} />
+          ) : !apps ? (
+            <ListSkeleton />
+          ) : apps.length > 0 ? (
+            <DataTable label={t('applications.title')} columns={columns} rows={apps} rowKey={(app) => app.id} busy={loading} />
+          ) : query ? (
+            <NoResults onClear={() => setSearch('')} />
+          ) : (
+            <StatePanel icon={AppWindow} title={t('ui.appsEmptyTitle')} description={t('ui.appsEmptyDesc')} action={canCreate ? createButton : null} />
+          )}
         </CardContent>
       </Card>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader><DialogTitle>{editApp ? t('applications.editTitle') : t('applications.createTitle')}</DialogTitle></DialogHeader>
-          <div className="app-dialog-body">
-            <div className="app-form-field">
-              <Label>{t('applications.colName')}</Label>
-              <Input value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} />
-            </div>
-            <div className="app-form-field">
-              <Label>{t('applications.colCode')}</Label>
-              <Input value={form.code} onChange={e => setForm(p => ({ ...p, code: e.target.value }))} placeholder={t('applications.codePlaceholder')} />
-            </div>
-            <div className="app-form-field">
-              <Label>{t('common.description')}</Label>
-              <Textarea value={form.description} onChange={e => setForm(p => ({ ...p, description: e.target.value }))} rows={2} />
-            </div>
-            <div className="flex items-center gap-2 pt-0.5">
-              <Checkbox id="appStatus" checked={form.status} onCheckedChange={v => setForm(p => ({ ...p, status: !!v }))} />
-              <Label htmlFor="appStatus" className="inline cursor-pointer">{t('common.enabled')}</Label>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" disabled={saving} onClick={() => setDialogOpen(false)}>{t('common.cancel')}</Button>
-            <Button disabled={saving || (editApp ? !canEdit : !canCreate)} onClick={handleSubmit}>{t(saving ? 'experience.saving' : 'common.save')}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <FormDialog
+        {...editor.dialog}
+        title={t(editor.id ? 'applications.editTitle' : 'ui.createApp')}
+        submitLabel={t(editor.id ? 'ui.saveChanges' : 'ui.createApp')}
+      >
+        <Field label={t('applications.colName')} error={errors.name} required>
+          {(control) => <Input {...control} value={form.name} onChange={(e) => patch({ name: e.target.value })} />}
+        </Field>
+        <Field label={t('applications.colCode')} error={errors.code} required>
+          {(control) => (
+            <Input {...control} className="font-mono" autoCapitalize="none" spellCheck={false} value={form.code} placeholder={t('applications.codePlaceholder')} onChange={(e) => patch({ code: e.target.value })} />
+          )}
+        </Field>
+        <Field label={t('common.description')}>
+          {(control) => <Textarea {...control} rows={2} value={form.description} onChange={(e) => patch({ description: e.target.value })} />}
+        </Field>
+        <div className="flex items-center gap-3">
+          <Checkbox id="app-status" checked={form.status} onCheckedChange={(checked) => patch({ status: checked === true })} />
+          <Label htmlFor="app-status" className="cursor-pointer">{t('common.enabled')}</Label>
+        </div>
+      </FormDialog>
 
-      <AlertDialog open={!!deleteId} onOpenChange={open => !open && setDeleteId(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('common.confirmDelete')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('applications.deleteConfirm')}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction disabled={removing || !canDelete} onClick={handleDelete} className="bg-red-600 hover:bg-red-700">{t('common.delete')}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        confirmation={deleting && {
+          title: t('ui.deleteApp'),
+          description: t('ui.deleteAppConfirm', { name: deleting.name }),
+          action: t('ui.deleteApp'),
+        }}
+        onClose={() => setDeleting(null)}
+        onConfirm={async () => {
+          await requestJson(`/api/applications/${deleting?.id}`, { method: 'DELETE' })
+          toast({ title: t('applications.deleted') })
+          reload()
+        }}
+      />
     </PageShell>
   )
 }

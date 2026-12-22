@@ -10,7 +10,6 @@ import {
   type MfaStatusUpdatedDetail,
 } from '@/lib/mfa-status-broadcast'
 import { Button } from '@/components/ui/button'
-import { cn } from '@/lib/utils'
 
 const STORAGE_PREFIX = 'rbac:mfaEncourageBannerDismissed:'
 
@@ -108,28 +107,25 @@ export function MfaEncouragementBanner() {
     <div
       role="region"
       aria-label={t('mfaBanner.ariaLabel')}
-      className={cn(
-        'flex shrink-0 items-start gap-2 border-b border-amber-500/25 bg-amber-500/[0.08] px-3 py-2 sm:items-center sm:gap-3 sm:px-4',
-        'dark:border-amber-400/20 dark:bg-amber-400/[0.07]'
-      )}
+      className="mx-auto mt-3 w-full max-w-[80rem] px-4 sm:px-6 lg:px-8"
     >
-      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300 sm:mt-0" aria-hidden />
-      <p className="min-w-0 flex-1 text-xs leading-snug text-amber-950 dark:text-amber-50 sm:text-sm">
-        {t('mfaBanner.body')}
-      </p>
-      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-        <Button type="button" variant="secondary" size="sm" className="h-8 text-xs sm:text-sm" asChild>
-          <Link href="/profile?tab=security">{t('mfaBanner.cta')}</Link>
-        </Button>
+      <div className="flex items-center gap-3 rounded-2xl bg-warning-soft py-2 pl-4 pr-2 text-sm text-warning">
+        <ShieldAlert className="size-4 shrink-0" aria-hidden />
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4">
+          <p>{t('mfaBanner.body')}</p>
+          <Link href="/profile?tab=security" className="rounded-md py-1.5 font-medium underline underline-offset-4 md:py-1">
+            {t('mfaBanner.cta')}
+          </Link>
+        </div>
         <Button
           type="button"
           variant="ghost"
-          size="icon"
-          className="h-8 w-8 text-amber-900 hover:bg-amber-500/15 dark:text-amber-100 dark:hover:bg-amber-400/10"
+          size="icon-sm"
+          className="text-warning"
           onClick={onDismiss}
           aria-label={t('mfaBanner.dismissAria')}
         >
-          <X className="h-4 w-4" />
+          <X className="size-4" aria-hidden />
         </Button>
       </div>
     </div>

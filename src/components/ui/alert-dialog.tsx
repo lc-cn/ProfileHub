@@ -13,7 +13,7 @@ const AlertDialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <AlertDialogPrimitive.Overlay
     className={cn(
-      "fixed inset-0 z-50 bg-[hsl(var(--overlay)/0.42)] backdrop-blur-[3px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 dark:bg-[hsl(var(--overlay)/0.58)]",
+      "fixed inset-0 z-50 bg-overlay duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:duration-120",
       className
     )}
     {...props}
@@ -31,12 +31,12 @@ const AlertDialogContent = React.forwardRef<
     <AlertDialogPrimitive.Content
       ref={ref}
       className={cn(
-        "fixed left-[50%] top-[50%] z-50 flex max-h-[min(90dvh,calc(100dvh-2rem))] min-h-0 w-[calc(100vw-1.5rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] flex-col overflow-hidden border border-border/40 bg-card p-0 shadow-float ring-1 ring-black/[0.04] duration-200 dark:ring-white/10 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] sm:w-full sm:rounded-2xl",
+        "glass glass-strong fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] min-h-0 w-full flex-col overflow-hidden rounded-t-3xl p-0 shadow-float duration-220 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:slide-out-to-bottom-8 data-[state=open]:slide-in-from-bottom-8 data-[state=closed]:duration-120 sm:inset-0 sm:m-auto sm:h-fit sm:w-[calc(100vw-2rem)] sm:max-w-lg sm:rounded-3xl sm:data-[state=closed]:slide-out-to-bottom-2 sm:data-[state=open]:slide-in-from-bottom-2 motion-reduce:data-[state=open]:slide-in-from-bottom-0",
         className
       )}
       {...props}
     >
-      <div className="flex min-h-0 min-w-0 max-h-full flex-1 flex-col overflow-hidden px-5 pb-0 pt-6 sm:px-8 sm:pt-8">
+      <div className="flex max-h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-5 pt-5 sm:px-6 sm:pt-6">
         {children}
       </div>
     </AlertDialogPrimitive.Content>
@@ -50,9 +50,7 @@ const AlertDialogHeader = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "sticky top-0 z-10 max-h-[min(55vh,22rem)] shrink-0 overflow-y-auto overscroll-y-contain border-b border-border/50 bg-card/95 pb-4 pt-0 text-center backdrop-blur-md supports-[backdrop-filter]:bg-card/85 sm:text-left",
-      "-mx-5 px-5 sm:-mx-8 sm:px-8",
-      "flex flex-col space-y-2",
+      "flex shrink-0 flex-col gap-2 pb-5 text-left",
       className
     )}
     {...props}
@@ -66,9 +64,7 @@ const AlertDialogFooter = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "sticky bottom-0 z-10 mt-auto shrink-0 border-t border-border/50 bg-card/95 pb-6 pt-4 backdrop-blur-md supports-[backdrop-filter]:bg-card/85",
-      "-mx-5 px-5 sm:-mx-8 sm:px-8 sm:pb-8",
-      "flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
+      "flex shrink-0 flex-col-reverse gap-2 border-t border-border py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:flex-row sm:justify-end",
       className
     )}
     {...props}
@@ -82,7 +78,7 @@ const AlertDialogTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <AlertDialogPrimitive.Title
     ref={ref}
-    className={cn("text-lg font-semibold text-foreground", className)}
+    className={cn("text-lg font-semibold leading-7 text-foreground", className)}
     {...props}
   />
 ))
@@ -94,7 +90,7 @@ const AlertDialogDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <AlertDialogPrimitive.Description
     ref={ref}
-    className={cn("text-sm text-muted-foreground", className)}
+    className={cn("text-sm leading-[1.375rem] text-muted-foreground", className)}
     {...props}
   />
 ))
@@ -121,8 +117,7 @@ const AlertDialogCancel = React.forwardRef<
     ref={ref}
     className={cn(
       buttonVariants({ variant: "outline" }),
-      "mt-2 sm:mt-0",
-      className
+            className
     )}
     {...props}
   />

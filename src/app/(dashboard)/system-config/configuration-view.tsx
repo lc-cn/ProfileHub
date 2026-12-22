@@ -17,14 +17,14 @@ export function ConfigurationView({ issuer, issuerSource, sessionDays, totpIssue
   ]
   return <PageShell>
     <PageHeader title={zh ? '配置说明' : 'Configuration'} description={zh ? '查看当前运行时使用的配置及其来源。这些配置影响整个部署，不仅是当前组织。' : 'View active configuration and its sources. These values affect the whole deployment, not just this organization.'} />
-    <div className="rounded-xl border bg-card divide-y">
-      {rows.map(row => <section key={row.name} className="space-y-2 p-5">
-        <h2 className="font-medium">{row.name}</h2>
-        <p className="break-all">{row.value}</p>
+    <div className="soft-card divide-y divide-border">
+      {rows.map(row => <section key={row.name} className="space-y-1.5 px-4 py-5 sm:px-6">
+        <h2 className="text-sm text-muted-foreground">{row.name}</h2>
+        <p className="break-all text-base font-medium">{row.value}</p>
         <p className="text-sm text-muted-foreground">{row.hint}</p>
         <p className="text-xs text-muted-foreground">{zh ? '配置来源：' : 'Source: '}<code>{row.source}</code></p>
       </section>)}
     </div>
-    <p className="text-sm text-muted-foreground">{zh ? '应用的回调地址、访问范围和客户端凭据，请在应用接入中配置。' : 'Configure application callbacks, scopes, and credentials under Applications.'} <Link href="/applications" className="underline">{zh ? '应用接入' : 'Applications'}</Link></p>
+    <p className="text-sm text-muted-foreground">{zh ? '应用的回调地址、访问范围和客户端凭据，请在应用接入中配置。' : 'Configure application callbacks, scopes, and credentials under Applications.'} <Link href="/applications" className="font-medium text-primary underline underline-offset-4">{zh ? '应用接入' : 'Applications'}</Link></p>
   </PageShell>
 }

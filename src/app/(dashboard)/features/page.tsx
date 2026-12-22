@@ -1,33 +1,33 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardHeader } from '@/components/ui/card'
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
-} from '@/components/ui/dialog'
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from '@/components/ui/select'
-import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
+import { useState } from 'react'
+import Link from 'next/link'
+import { Layers, Plus } from 'lucide-react'
+import { ConfirmDialog } from '@/components/common/confirm-dialog'
+import { DataTable, type Column } from '@/components/common/data-table'
+import { Field } from '@/components/common/field'
+import { FormDialog } from '@/components/common/form-dialog'
+import { RowActions } from '@/components/common/row-actions'
+import { SearchInput } from '@/components/common/search-input'
+import { ListSkeleton, LoadFailed, NoResults, StatePanel } from '@/components/common/states'
+import { PageHeader, PageShell } from '@/components/layout/page-shell'
 import { useManagementAccess } from '@/components/tenant/management-access'
-import { PermissionCodes as ActionCodes } from '@/lib/permission-codes'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
+import { useRecordForm } from '@/hooks/use-record-form'
+import { useDebounced, useResource } from '@/hooks/use-resource'
 import { useToast } from '@/hooks/use-toast'
 import { useI18n } from '@/i18n/context'
-import { PageShell, PageHeader, CardToolbar } from '@/components/layout/page-shell'
-import { Plus, Pencil, Trash2, Search } from 'lucide-react'
+import { PermissionCodes } from '@/lib/permission-codes'
+import { requestJson } from '@/lib/request-json'
 
 interface Application {
   id: string
   name: string
-  code: string
 }
 
 interface Feature {
@@ -36,215 +36,148 @@ interface Feature {
   code: string
   description?: string
   applicationId: string
-  application: Application
+  application?: Application
   permissions: { id: string }[]
   createdAt: string
 }
 
+const emptyForm = { name: '', code: '', description: '', applicationId: '' }
+
 export default function FeaturesPage() {
   const { t, locale } = useI18n()
-  const access = useManagementAccess()
-  const canCreate = access.can(ActionCodes.FEATURE_CREATE)
-  const canEdit = access.can(ActionCodes.FEATURE_UPDATE)
-  const canDelete = access.can(ActionCodes.FEATURE_DELETE)
-  const [saving, setSaving] = useState(false)
-  const [removing, setRemoving] = useState(false)
-  const [features, setFeatures] = useState<Feature[]>([])
-  const [applications, setApplications] = useState<Application[]>([])
-  const [search, setSearch] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [deleteId, setDeleteId] = useState<string | null>(null)
-  const [editFeature, setEditFeature] = useState<Feature | null>(null)
-  const [form, setForm] = useState({ name: '', code: '', description: '', applicationId: '' })
   const { toast } = useToast()
-  const dateLocale = locale === 'zh' ? 'zh-CN' : 'en-US'
+  const access = useManagementAccess()
+  const canCreate = access.can(PermissionCodes.FEATURE_CREATE)
+  const canEdit = access.can(PermissionCodes.FEATURE_UPDATE)
+  const canDelete = access.can(PermissionCodes.FEATURE_DELETE)
 
-  const fetchAll = useCallback(async () => {
-    setLoading(true)
-    try {
-      const [featRes, appsRes] = await Promise.all([
-        fetch(`/api/features?search=${encodeURIComponent(search)}`),
-        fetch('/api/applications'),
-      ])
-      if (!featRes.ok || !appsRes.ok) throw new Error(t('features.loadFail'))
-      setFeatures(await featRes.json())
-      setApplications(await appsRes.json())
-    } catch {
-      toast({ title: t('common.error'), description: t('features.loadFail'), variant: 'destructive' })
-    } finally {
-      setLoading(false)
-    }
-  }, [search, toast, t])
+  const [search, setSearch] = useState('')
+  const query = useDebounced(search.trim())
+  const { data: features, loading, failed, reload } = useResource<Feature[]>(`/api/features?search=${encodeURIComponent(query)}`)
+  const applications = useResource<Application[]>('/api/applications')
+  const [deleting, setDeleting] = useState<Feature | null>(null)
 
-  useEffect(() => { fetchAll() }, [fetchAll])
+  const { form, errors, patch, ...editor } = useRecordForm({
+    endpoint: '/api/features',
+    empty: emptyForm,
+    validate: (values) => ({
+      ...(values.applicationId ? {} : { applicationId: t('features.selectApp') }),
+      ...(values.name.trim() ? {} : { name: t('ui.required', { field: t('features.colName') }) }),
+      ...(values.code.trim() ? {} : { code: t('ui.required', { field: t('features.colCode') }) }),
+    }),
+    onSaved: (id) => {
+      toast({ title: t(id ? 'features.updated' : 'features.created') })
+      reload()
+    },
+  })
 
-  const openCreate = () => {
-    setEditFeature(null)
-    setForm({ name: '', code: '', description: '', applicationId: '' })
-    setDialogOpen(true)
-  }
+  const createButton = (
+    <Button disabled={!canCreate} title={canCreate ? undefined : t('experience.readOnly')} onClick={editor.create}>
+      <Plus className="size-4" aria-hidden />
+      {t('ui.createFeature')}
+    </Button>
+  )
 
-  const openEdit = (feature: Feature) => {
-    setEditFeature(feature)
-    setForm({ name: feature.name, code: feature.code, description: feature.description || '', applicationId: feature.applicationId })
-    setDialogOpen(true)
-  }
-
-  const handleSubmit = async () => {
-    if (saving) return
-    setSaving(true)
-    try {
-      const url = editFeature ? `/api/features/${editFeature.id}` : '/api/features'
-      const res = await fetch(url, {
-        method: editFeature ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
-      })
-      if (!res.ok) throw new Error((await res.json()).error)
-      toast({
-        title: t('common.success'),
-        description: editFeature ? t('features.updated') : t('features.created'),
-      })
-      setDialogOpen(false)
-      fetchAll()
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error)
-      toast({ title: t('common.error'), description: message, variant: 'destructive' })
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleDelete = async () => {
-    if (!deleteId || removing) return
-    setRemoving(true)
-    try {
-      const res = await fetch(`/api/features/${deleteId}`, { method: 'DELETE' })
-      if (!res.ok) throw new Error(t('features.deleteFail'))
-      toast({ title: t('common.success'), description: t('features.deleted') })
-      fetchAll()
-    } catch {
-      toast({ title: t('common.error'), description: t('features.deleteFail'), variant: 'destructive' })
-    } finally {
-      setRemoving(false)
-      setDeleteId(null)
-    }
-  }
+  const columns: Column<Feature>[] = [
+    { key: 'name', header: t('features.colName'), role: 'title', cell: (feature) => feature.name },
+    { key: 'code', header: t('features.colCode'), cell: (feature) => feature.code, className: 'font-mono text-[0.8125rem] text-muted-foreground' },
+    { key: 'app', header: t('features.colApp'), cell: (feature) => feature.application && <Badge variant="tone">{feature.application.name}</Badge> },
+    { key: 'description', header: t('features.colDesc'), cell: (feature) => feature.description, className: 'text-muted-foreground md:min-w-40' },
+    { key: 'permissions', header: t('features.colPerms'), numeric: true, cell: (feature) => feature.permissions.length },
+    {
+      key: 'createdAt',
+      header: t('common.createdAt'),
+      cell: (feature) => new Date(feature.createdAt).toLocaleDateString(locale === 'zh' ? 'zh-CN' : 'en-US'),
+      className: 'whitespace-nowrap text-muted-foreground md:max-xl:hidden',
+    },
+    {
+      key: 'actions',
+      header: t('common.operation'),
+      role: 'actions',
+      cell: (feature) => (
+        <RowActions
+          name={feature.name}
+          canEdit={canEdit}
+          canDelete={canDelete}
+          deleteLabel={t('ui.deleteFeature')}
+          onEdit={() => editor.edit(feature.id, { name: feature.name, code: feature.code, description: feature.description || '', applicationId: feature.applicationId })}
+          onDelete={() => setDeleting(feature)}
+        />
+      ),
+    },
+  ]
 
   return (
     <PageShell>
-      <PageHeader
-        title={t('features.title')}
-        description={t('features.subtitle')}
-        actions={
-          <Button className="w-full shrink-0 sm:w-auto" disabled={!canCreate} title={!canCreate ? t('experience.readOnly') : undefined} onClick={openCreate}>
-            <Plus className="mr-2 h-4 w-4" />
-            {t('features.create')}
-          </Button>
-        }
-      />
+      <PageHeader title={t('features.title')} description={t('features.subtitle')} actions={createButton} />
 
       <Card>
         <CardHeader>
-          <CardToolbar>
-            <div className="relative min-w-0 max-w-full flex-1 sm:max-w-sm">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input placeholder={t('features.searchPlaceholder')} value={search} onChange={e => setSearch(e.target.value)} className="pl-9" />
-            </div>
-            <Button variant="outline" onClick={fetchAll}>{t('common.search')}</Button>
-          </CardToolbar>
+          <SearchInput value={search} onChange={setSearch} label={t('features.searchPlaceholder')} />
         </CardHeader>
         <CardContent>
-          <div className="app-data-table overflow-x-auto">
-          <table className="w-full min-w-[36rem] text-sm">
-            <thead>
-              <tr className="border-b border-border">
-                <th className="app-table-head">{t('features.colName')}</th>
-                <th className="app-table-head">{t('features.colCode')}</th>
-                <th className="app-table-head">{t('features.colApp')}</th>
-                <th className="app-table-head">{t('features.colDesc')}</th>
-                <th className="app-table-head">{t('features.colPerms')}</th>
-                <th className="app-table-head">{t('common.createdAt')}</th>
-                <th className="app-table-head app-table-head-end">{t('common.operation')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={7} className="py-8 text-center text-muted-foreground">{t('common.loading')}</td></tr>
-              ) : features.length === 0 ? (
-                <tr><td colSpan={7} className="py-8 text-center text-muted-foreground">{t('common.empty')}</td></tr>
-              ) : features.map(f => (
-                <tr key={f.id} className="border-b border-border hover:bg-muted/50">
-                  <td className="app-table-cell font-medium">{f.name}</td>
-                  <td className="app-table-cell font-mono text-xs text-muted-foreground">{f.code}</td>
-                  <td className="app-table-cell"><Badge variant="outline">{f.application?.name || '-'}</Badge></td>
-                  <td className="app-table-cell text-muted-foreground">{f.description || '-'}</td>
-                  <td className="app-table-cell"><Badge variant="secondary">{f.permissions.length}</Badge></td>
-                  <td className="app-table-cell text-muted-foreground">{new Date(f.createdAt).toLocaleDateString(dateLocale)}</td>
-                  <td className="app-table-cell app-table-cell-end">
-                    <div className="app-row-actions">
-                      <Button variant="ghost" size="sm" aria-label={t('experience.edit') + ' ' + f.name} disabled={!canEdit} title={!canEdit ? t('experience.readOnly') : undefined} onClick={() => openEdit(f)}><Pencil className="h-4 w-4" /></Button>
-                      <Button variant="ghost" size="sm" aria-label={t('common.delete') + ' ' + f.name} disabled={!canDelete} title={!canDelete ? t('experience.readOnly') : undefined} onClick={() => setDeleteId(f.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
+          {failed ? (
+            <LoadFailed onRetry={reload} />
+          ) : !features ? (
+            <ListSkeleton />
+          ) : features.length > 0 ? (
+            <DataTable label={t('features.title')} columns={columns} rows={features} rowKey={(feature) => feature.id} busy={loading} />
+          ) : query ? (
+            <NoResults onClear={() => setSearch('')} />
+          ) : (
+            <StatePanel
+              icon={Layers}
+              title={t('ui.featuresEmptyTitle')}
+              description={t('ui.featuresEmptyDesc')}
+              action={applications.data?.length === 0 ? <Button asChild><Link href="/applications">{t('ui.goToApps')}</Link></Button> : canCreate ? createButton : null}
+            />
+          )}
         </CardContent>
       </Card>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader><DialogTitle>{editFeature ? t('features.editTitle') : t('features.createTitle')}</DialogTitle></DialogHeader>
-          <div className="app-dialog-body">
-            <div className="app-form-field">
-              <Label>{t('features.colApp')}</Label>
-              <Select value={form.applicationId} onValueChange={v => setForm(p => ({ ...p, applicationId: v }))}>
-                <SelectTrigger>
-                  <SelectValue placeholder={t('features.selectApp')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {applications.map(app => (
-                    <SelectItem key={app.id} value={app.id}>{app.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="app-form-field">
-              <Label>{t('features.colName')}</Label>
-              <Input value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} />
-            </div>
-            <div className="app-form-field">
-              <Label>{t('features.colCode')}</Label>
-              <Input value={form.code} onChange={e => setForm(p => ({ ...p, code: e.target.value }))} placeholder={t('features.codePlaceholder')} />
-            </div>
-            <div className="app-form-field">
-              <Label>{t('common.description')}</Label>
-              <Textarea value={form.description} onChange={e => setForm(p => ({ ...p, description: e.target.value }))} rows={2} />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" disabled={saving} onClick={() => setDialogOpen(false)}>{t('common.cancel')}</Button>
-            <Button disabled={saving || (editFeature ? !canEdit : !canCreate)} onClick={handleSubmit}>{t(saving ? 'experience.saving' : 'common.save')}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <FormDialog
+        {...editor.dialog}
+        title={t(editor.id ? 'features.editTitle' : 'ui.createFeature')}
+        submitLabel={t(editor.id ? 'ui.saveChanges' : 'ui.createFeature')}
+      >
+        <Field label={t('features.colApp')} error={errors.applicationId} required>
+          {(control) => (
+            <Select value={form.applicationId} onValueChange={(applicationId) => patch({ applicationId })}>
+              <SelectTrigger {...control}>
+                <SelectValue placeholder={t('features.selectApp')} />
+              </SelectTrigger>
+              <SelectContent>
+                {applications.data?.map((app) => <SelectItem key={app.id} value={app.id}>{app.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          )}
+        </Field>
+        <Field label={t('features.colName')} error={errors.name} required>
+          {(control) => <Input {...control} value={form.name} onChange={(e) => patch({ name: e.target.value })} />}
+        </Field>
+        <Field label={t('features.colCode')} error={errors.code} required>
+          {(control) => (
+            <Input {...control} className="font-mono" autoCapitalize="none" spellCheck={false} value={form.code} placeholder={t('features.codePlaceholder')} onChange={(e) => patch({ code: e.target.value })} />
+          )}
+        </Field>
+        <Field label={t('common.description')}>
+          {(control) => <Textarea {...control} rows={2} value={form.description} onChange={(e) => patch({ description: e.target.value })} />}
+        </Field>
+      </FormDialog>
 
-      <AlertDialog open={!!deleteId} onOpenChange={open => !open && setDeleteId(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('common.confirmDelete')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('features.deleteConfirm')}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction disabled={removing || !canDelete} onClick={handleDelete} className="bg-red-600 hover:bg-red-700">{t('common.delete')}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        confirmation={deleting && {
+          title: t('ui.deleteFeature'),
+          description: t('ui.deleteFeatureConfirm', { name: deleting.name, count: deleting.permissions.length }),
+          action: t('ui.deleteFeature'),
+        }}
+        onClose={() => setDeleting(null)}
+        onConfirm={async () => {
+          await requestJson(`/api/features/${deleting?.id}`, { method: 'DELETE' })
+          toast({ title: t('features.deleted') })
+          reload()
+        }}
+      />
     </PageShell>
   )
 }

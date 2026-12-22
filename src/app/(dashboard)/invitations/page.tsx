@@ -4,5 +4,5 @@ import { notFound } from 'next/navigation'
 
 export default function InvitationsPage() {
   if (!featureInvitesEnabled()) notFound()
-  return <div className="mx-auto max-w-xl p-6"><InvitationAccept /></div>
+  return <InvitationAccept />
 }
