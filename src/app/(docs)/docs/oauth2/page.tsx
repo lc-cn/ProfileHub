@@ -396,7 +396,7 @@ export default async function OAuth2DocsPage() {
               请求头：<Code>Authorization: Bearer {'{access_token}'}</Code>
             </li>
             <li>
-              响应为 JSON，至少包含 <Code>sub</Code>。请用 <Code>(iss, sub)</Code> 识别用户；<Code>email_verified</Code> 为 false 时，不要按邮箱匹配已有账号或授予权限。在 access token 的 scope 包含 <Code>email</Code> / <Code>profile</Code> 时返回对应声明（如 <Code>email</Code>、<Code>name</Code>、<Code>picture</Code>）。包含 <Code>permissions</Code> 时返回 <Code>permissions</Code> 与 <Code>roles</Code> 两个字符串数组，只含本应用的数据；权限调整后重新请求即可得到最新值。
+              响应为 JSON，至少包含 <Code>sub</Code>。请用 <Code>(iss, sub)</Code> 识别用户；<Code>email_verified</Code> 为 false 时，不要按邮箱匹配已有账号或授予权限。在 access token 的 scope 包含 <Code>email</Code> / <Code>profile</Code> 时返回对应声明（如 <Code>email</Code>、<Code>name</Code>、<Code>picture</Code>）。包含 <Code>permissions</Code> 时返回 <Code>permissions</Code>（权限码）、<Code>roles</Code>（角色名）与 <Code>role_codes</Code>（角色编码）三个字符串数组，只含本应用的数据；角色名可能被修改，判断角色请用 <Code>role_codes</Code>；权限调整后重新请求即可得到最新值。
             </li>
             <li>
               令牌无效或校验失败时返回 <Code>401</Code>，JSON 形如 <Code>{'{"error":"invalid_token"}'}</Code>。

@@ -66,7 +66,7 @@ JWKS 响应允许缓存 1 小时，因此先发布新公钥，再切换签名：
 | --- | --- |
 | 谁可以登录 | 默认所有 ProfileHub 用户。设为“仅本组织成员”后，其他用户授权时回跳 `error=access_denied`；成员被移出后，下一次刷新返回 `invalid_grant`。 |
 | 启用 / 停用应用 | 停用后立即停止授权、换令牌和刷新，UserInfo 与自省也不再接受已签发的令牌。重新启用后，未过期的刷新令牌可继续使用。已签发的 JWT 若由下游自行验签，仍有效到过期。 |
-| `permissions` scope | 可选。UserInfo 和自省返回 `permissions`（用户在**本应用**下的权限码）与 `roles`（授予这些权限的角色名）。不写入 ID Token，重新读取 UserInfo 即得到最新值。 |
+| `permissions` scope | 可选。UserInfo 和自省返回 `permissions`（用户在**本应用**下的权限码）、`roles`（在本应用中的角色名）与 `role_codes`（对应的角色编码）。角色名可能被改，判断角色请用 `role_codes`；两个数组各自排序，不按位置对应。不写入 ID Token，重新读取 UserInfo 即得到最新值。 |
 | 更换 Secret | 可让旧 Secret 继续有效 24 小时或 7 天，便于不停机切换。Secret 已泄露时选择立即失效。 |
 
 - 用 `(iss, sub)` 作为用户的唯一标识。`sub` 是稳定的 ProfileHub 用户 ID；用户被移出组织后账号保留，`sub` 不变。
