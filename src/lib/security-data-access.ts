@@ -331,10 +331,10 @@ export async function tryConsumeBackupCode(userId: string, codeHash: string): Pr
 }
 
 /**
- * 占用一次多因素验证机会。先计数再验证，并发请求也无法超出上限；
+ * 占用一次动态码验证机会。先计数再验证，并发请求也无法超出上限；
  * 按用户计数，不依赖可伪造的 IP 或可保留的 Cookie。返回 false 表示已锁定到当前窗口结束。
  */
-export async function reserveMfaAttempt(userId: string, nowSec: number): Promise<boolean> {
+export async function reserveTotpAttempt(userId: string, nowSec: number): Promise<boolean> {
   const r = await getDb().execute({
     sql: `INSERT INTO "RateLimitBucket" ("bucketKey","windowStart","count") VALUES (?,?,1)
           ON CONFLICT("bucketKey","windowStart") DO UPDATE SET "count" = "count" + 1 RETURNING "count"`,

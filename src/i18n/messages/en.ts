@@ -349,7 +349,7 @@ export const en: Messages = {
     tenantReadDeniedCodeLabel: 'Required permission',
   },
   mfaRecovery: {
-    body: 'Someone asked by email to turn off your two-step verification and remove your passkeys. This can take effect from {{date}}. If this was not you, cancel it now and make sure your mailbox is secure.',
+    body: 'Someone asked by email to turn off your two-step verification and remove your passkeys. This can take effect from {{date}}. If this was not you, cancel it now and make sure your mailbox is secure. If you did not make the latest password reset, reset your password again as well.',
     cancel: 'Cancel request',
     cancelled: 'Request cancelled. The link in the email no longer works.',
   },

@@ -15,7 +15,7 @@ import {
   getWebAuthnCredentialByCredentialId,
   mfaFailIncrementAndCheckRevoke,
   onMfaPassed,
-  reserveMfaAttempt,
+  reserveTotpAttempt,
   updateWebAuthnCredentialCounter,
 } from '@/lib/security-data-access'
 import { getWebAuthnExpectedOrigin, getWebAuthnRpId } from '@/lib/webauthn-rp'
@@ -57,8 +57,10 @@ export async function POST(req: NextRequest) {
       return res
     }
 
-    if (!(await reserveMfaAttempt(userId, nowSec))) {
-      return NextResponse.json({ error: '验证失败次数过多，请 10 分钟后再试' }, { status: 429 })
+    // 只有 6 位动态码可能被猜中，需要按账号限次。备份码和通行密钥猜不中，不受此限制，
+    // 否则别人故意输错动态码，就能让本人无法登录
+    if (kind === 'totp' && !(await reserveTotpAttempt(userId, nowSec))) {
+      return NextResponse.json({ error: '动态码输错次数过多，请 10 分钟后再试，或改用备份码、通行密钥' }, { status: 429 })
     }
 
     let ok = false

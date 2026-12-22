@@ -1,6 +1,6 @@
 import { test, before, after, beforeEach, mock } from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { readFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -50,6 +50,9 @@ const loginVerify = await import('../src/app/api/auth/passkey/login-verify/route
 const recoveryRequest = await import('../src/app/api/auth/mfa/recovery/request/route.ts')
 const recoveryConfirm = await import('../src/app/api/auth/mfa/recovery/confirm/route.ts')
 const recoveryPending = await import('../src/app/api/security/mfa/recovery/route.ts')
+const mfaVerify = await import('../src/app/api/auth/mfa/verify/route.ts')
+const mfaPasskeyOptions = await import('../src/app/api/auth/mfa/webauthn-options/route.ts')
+const { issueMfaBackupCodes } = await import('../src/lib/mfa-enable-shared.ts')
 const resetStart = await import('../src/app/api/auth/password-reset/start/route.ts')
 const resetComplete = await import('../src/app/api/auth/password-reset/complete/route.ts')
 const totpPrepare = await import('../src/app/api/security/mfa/totp/prepare/route.ts')
@@ -306,6 +309,51 @@ test('a password reset by email keeps two-step verification on and cannot turn i
   await resetByMail('from-the-mailbox')
   await data.changeUserPassword('alice', 'chosen-after-signing-in')
   assert.deepEqual(await recover('chosen-after-signing-in'), [false, 200])
+})
+
+/** 注册一个真实可用的通行密钥，返回对挑战签名的方法 */
+async function addSigningPasskey(id: string, userId: string) {
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  const jwk = publicKey.export({ format: 'jwk' })
+  const cose = Buffer.concat([Buffer.from('a5010203262001215820', 'hex'), Buffer.from(jwk.x!, 'base64url'),
+    Buffer.from('225820', 'hex'), Buffer.from(jwk.y!, 'base64url')])
+  await q('INSERT INTO "WebAuthnCredential" (id,"userId","credentialId","publicKey",counter,"canLogin","canMfa") VALUES (?,?,?,?,0,1,1)',
+    [id, userId, id, cose.toString('base64url')])
+  return (challenge: string) => {
+    const clientData = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge, origin: issuer }))
+    // 05：在场并已验证用户
+    const authData = Buffer.concat([createHash('sha256').update(new URL(issuer).hostname).digest(), Buffer.from('0500000001', 'hex')])
+    const signature = sign('sha256', Buffer.concat([authData, createHash('sha256').update(clientData).digest()]), privateKey)
+    return { id, rawId: id, type: 'public-key', clientExtensionResults: {}, response: {
+      clientDataJSON: clientData.toString('base64url'), authenticatorData: authData.toString('base64url'), signature: signature.toString('base64url') } }
+  }
+}
+
+test('using up the authenticator attempts does not lock the owner out of backup codes and passkeys', async () => {
+  await security.upsertUserMfaRow('bob', { mfaEnabled: true })
+  const [backup] = await issueMfaBackupCodes('bob')
+  const signChallenge = await addSigningPasskey('c2lnbmluZy1rZXk', 'bob')
+  const verify = async (body: object) => (await mfaVerify.POST(req('POST', body))).status
+  const exhaust = async () => {
+    let status = 0
+    for (let i = 0; i < 20 && status !== 429; i++) status = await verify({ kind: 'totp', totp: '000000' })
+    assert.equal(status, 429)
+  }
+  const pending = async () => (await q('SELECT 1 FROM "MfaRecoveryToken"')).rows.length
+  as('bob', { mfaPending: true })
+  for (const kind of ['backup', 'passkey']) {
+    assert.equal((await recoveryRequest.POST(req('POST'))).status, 200)
+    await exhaust()
+    assert.equal(await verify({ kind: 'backup', backupCode: 'WRONGCODEWRONGCO' }), 400)
+    assert.equal(await pending(), 1)
+    if (kind === 'backup') {
+      assert.equal(await verify({ kind, backupCode: backup }), 200)
+    } else {
+      const { options, challengeId } = await (await mfaPasskeyOptions.POST(req('POST'))).json()
+      assert.equal(await verify({ kind, passkey: { challengeId, credential: signChallenge(options.challenge) } }), 200)
+    }
+    assert.equal(await pending(), 0, '恢复申请已取消')
+  }
 })
 
 test('a reset link stops working when the account changes or an administrator sets the password meanwhile', async () => {
