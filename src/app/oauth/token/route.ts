@@ -10,9 +10,11 @@ import {
   insertRefreshTokenRow,
   isPublicClient,
   newRefreshTokenPlain,
+  recordGrant,
   takeRefreshTokenForRotation,
   type OAuth2ClientRow,
 } from '@/lib/oauth2/store'
+import { retryNoticesInBackground } from '@/lib/logout-notices'
 import { authenticateOAuthClient, readOAuthForm, oauthJsonError as jsonError } from '@/lib/oauth2/request'
 import { signAccessToken, signIdToken } from '@/lib/oauth2/jwt-as'
 import { tokenIssuanceDenied } from '@/lib/oauth2/client-access'
@@ -22,7 +24,8 @@ async function issueAccessAndId(
   userId: string,
   scope: string,
   nonce: string | null,
-  authTime: number | null
+  authTime: number | null,
+  issuedAt: number
 ) {
   const claims = await getUserClaimsForToken(userId)
   if (!claims) return null
@@ -43,6 +46,7 @@ async function issueAccessAndId(
       aud: client.clientId,
       nonce,
       authTime,
+      issuedAt,
       expiresInSeconds: accessTtl,
     }
     if (scope.split(/\s+/).includes('email') && claims.email) {
@@ -97,7 +101,11 @@ async function handleAuthorizationCode(client: OAuth2ClientRow, body: URLSearchP
   const denied = await tokenIssuanceDenied(client, consumed.userId)
   if (denied) return jsonError(400, 'invalid_grant', denied)
 
-  const bundle = await issueAccessAndId(client, consumed.userId, consumed.scope, consumed.nonce, consumed.authTime)
+  // 先取签发时间，再记录登录，最后核对账号状态。记录和停用都要取得写锁：
+  // 停用在后，则签发时间不晚于停用时间，且应用会收到通知；停用在前，则下面会发现账号不可用
+  const issuedAt = Math.floor(Date.now() / 1000)
+  await recordGrant(consumed.userId, clientId)
+  const bundle = await issueAccessAndId(client, consumed.userId, consumed.scope, consumed.nonce, consumed.authTime, issuedAt)
   if (!bundle) return jsonError(400, 'invalid_grant', '用户不可用')
 
   const refreshToken = await maybeIssueRefreshToken(client, bundle.claims.sub, bundle.scope)
@@ -141,7 +149,8 @@ async function handleRefreshToken(client: OAuth2ClientRow, body: URLSearchParams
     return jsonError(400, 'invalid_scope')
   }
   // 刷新不代表用户重新登录，因此不返回 auth_time
-  const bundle = await issueAccessAndId(client, row.userId, scope, null, null)
+  // 签发时间早于轮换；停用会吊销刷新令牌，使轮换失败
+  const bundle = await issueAccessAndId(client, row.userId, scope, null, null, Math.floor(Date.now() / 1000))
   if (!bundle) return jsonError(400, 'invalid_grant', '用户不可用')
   const rotated = await takeRefreshTokenForRotation(refreshToken, clientId, { plainToken: newRefresh, scope })
   if (!rotated) return jsonError(400, 'invalid_grant', 'refresh_token 已使用')
@@ -169,6 +178,7 @@ export async function POST(req: NextRequest) {
     if (body instanceof NextResponse) return body
     const authentication = await authenticateOAuthClient(req, body)
     if (authentication.response) return authentication.response
+    retryNoticesInBackground()
     const grantType = body.get('grant_type')
     if (grantType === 'authorization_code') return await handleAuthorizationCode(authentication.client!, body)
     if (grantType === 'refresh_token') return await handleRefreshToken(authentication.client!, body)

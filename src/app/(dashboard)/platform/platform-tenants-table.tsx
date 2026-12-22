@@ -17,6 +17,7 @@ import { useToast } from '@/hooks/use-toast'
 import { useI18n } from '@/i18n/context'
 import type { ListConfig } from '@/lib/list-view'
 import { requestJson } from '@/lib/request-json'
+import { PlatformAccounts } from './platform-accounts'
 
 type Tenant = {
   id: string
@@ -128,6 +129,7 @@ export function PlatformTenantsView({ tenants }: { tenants: Tenant[] }) {
           <Pagination page={view.page} pageCount={view.pageCount} onChange={view.setPage} />
         </CardContent>
       </Card>
+      <PlatformAccounts />
       <ConfirmDialog
         confirmation={pending && {
           title: t(`platform.${pending.operation}`),

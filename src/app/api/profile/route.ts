@@ -8,7 +8,8 @@ import { clientIpFromHeaders } from '@/lib/client-ip'
 import { requireBusinessSession } from '@/lib/console-auth'
 import { requestEmailVerification } from '@/lib/email-change'
 import { confirmIdentity, signedInRecently } from '@/lib/identity-check'
-import { mailConfigured } from '@/lib/mailer'
+import { sendNoticesNow } from '@/lib/logout-notices'
+import { MailSendError, mailConfigured } from '@/lib/mailer'
 import { emailField } from '@/lib/request-schemas'
 
 export async function GET() {
@@ -116,6 +117,7 @@ export async function PATCH(request: NextRequest) {
     })
   } catch (e) {
     console.error(e)
+    if (e instanceof MailSendError) return NextResponse.json({ error: '邮件发送失败，请稍后再试' }, { status: 500 })
     return NextResponse.json({ error: '更新资料失败' }, { status: 500 })
   }
 }
@@ -137,6 +139,7 @@ export async function DELETE(request: NextRequest) {
     if (denied) return denied
 
     await deleteUserAccountGlobally(userId)
+    sendNoticesNow()
     return NextResponse.json({ ok: true })
   } catch (e) {
     console.error(e)

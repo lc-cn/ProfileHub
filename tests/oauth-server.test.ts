@@ -10,6 +10,7 @@ import bcrypt from 'bcryptjs'
 import { NextRequest } from 'next/server'
 
 let session: { user: { id: string }; mfaPending?: boolean } | null = { user: { id: 'user' } }
+mock.module('../src/lib/run-after.ts', { namedExports: { runAfter: () => {} } })
 mock.module('../src/lib/session.ts', { namedExports: { getServerAuthSession: async () => session } })
 const { POST: token } = await import('../src/app/oauth/token/route.ts')
 const { POST: consent } = await import('../src/app/api/oauth/consent/route.ts')
@@ -102,10 +103,10 @@ test('discovery, RS256 JWKS, nonce and claims support a verifiable OIDC exchange
 test('invalid or missing RSA configuration fails closed', async () => {
   process.env.OAUTH_RSA_PRIVATE_KEY_PEM = 'invalid'
   assert.equal((await discovery()).status, 503)
-  await assert.rejects(jwt.signIdToken({ sub: 'user', aud: 'client' }))
+  await assert.rejects(jwt.signIdToken({ sub: 'user', aud: 'client', issuedAt: Math.floor(Date.now() / 1000) }))
   delete process.env.OAUTH_RSA_PRIVATE_KEY_PEM
   assert.equal((await discovery()).status, 503)
-  await assert.rejects(jwt.signIdToken({ sub: 'user', aud: 'client' }))
+  await assert.rejects(jwt.signIdToken({ sub: 'user', aud: 'client', issuedAt: Math.floor(Date.now() / 1000) }))
 })
 
 test('wrong credentials, redirect and verifier do not consume an authorization code', async () => {
@@ -176,7 +177,7 @@ test('public clients require valid S256 PKCE; prompts are not silently ignored',
 })
 
 test('logout uses a signed same-origin callback, requires confirmation, then returns state to RP', async () => {
-  const hint = await jwt.signIdToken({ sub: 'user', aud: 'client' })
+  const hint = await jwt.signIdToken({ sub: 'user', aud: 'client', issuedAt: Math.floor(Date.now() / 1000) })
   const params = new URLSearchParams({ id_token_hint: hint, post_logout_redirect_uri: 'https://rp.example.test/logged-out', state: 'logout-state' })
   const response = await logout(new NextRequest(`${issuer}/oauth/logout?${params}`))
   assert.equal(response.status, 303)

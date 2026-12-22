@@ -13,6 +13,7 @@ import {
   canUpdateOtherUserInTenant,
 } from '@/lib/governance-policy'
 import { governanceForbiddenResponse, requireActorTenantRole } from '@/lib/governance-server'
+import { sendNoticesNow } from '@/lib/logout-notices'
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
 import { updateUserBody, parseJsonBody } from '@/lib/request-schemas'
@@ -83,12 +84,16 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     }, actor.userId)
     if (!result.ok) {
       if (result.error === 'not_found') return NextResponse.json({ error: '用户不存在' }, { status: 404 })
+      if (result.error === 'platform_disabled') {
+        return NextResponse.json({ error: '该账号由平台管理员停用，只能由平台管理员恢复' }, { status: 403 })
+      }
       if (result.error === 'email_taken') return NextResponse.json({ error: '邮箱已存在' }, { status: 400 })
       return NextResponse.json({
         error: '该账号不由本组织单独管理，姓名、邮箱、密码和状态只能由本人修改；本组织内的角色仍可调整。',
         code: 'forbidden_shared_identity',
       }, { status: 403 })
     }
+    if (!result.user.status) sendNoticesNow()
     return NextResponse.json(result.user)
   } catch (error: unknown) {
     const denied = rolePolicyResponse(error)

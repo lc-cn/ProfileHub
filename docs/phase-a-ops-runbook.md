@@ -182,7 +182,7 @@ Issue #9 验收项中需**组织内人工**完成的部分，在此留痕；完�
 ## 5. 强账号治理
 
 - **全权限 / owner 数量**：每个租户 **一名 owner**（数据模型约束）；`admin` 与平台 `isPlatformAdmin` 账号应最小化，定期复核名单。
-- **离职与外包结束**：立即禁用账号、轮换其可见过的共享密钥；若曾接触 `client_secret` 或数据库 token，按轮换表执行。
+- **离职与外包结束**：立即停用账号（平台总览的“账号”，会通知已接入的应用）、轮换其可见过的共享密钥；若曾接触 `client_secret` 或数据库 token，按轮换表执行。
 - **密钥与 `client_secret`**：
   - `NEXTAUTH_SECRET` / `AUTH_SECRET`、`OAUTH_JWT_SECRET`、`SECRETS_ENCRYPTION_KEY`、`RATE_LIMIT_PEPPER`、Turso `DATABASE_AUTH_TOKEN`、OAuth 客户端密钥：纳入**轮换周期**（如 90 天或事故驱动），并记录上次轮换日期与执行人。
   - IdP 侧 RS256 私钥与 JWKS：按 [更换签名密钥](oauth-better-auth.md#更换签名密钥) 的步骤操作，新旧公钥并存期间下游不受影响。

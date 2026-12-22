@@ -422,6 +422,25 @@ export default async function OAuth2DocsPage() {
               <Code>post_logout_redirect_uri</Code> 必须在控制台「登出后回调」白名单中<strong className="text-foreground">逐项匹配</strong>；生产环境请使用 HTTPS 并采用最小化白名单。
             </li>
           </ul>
+
+          <H3 id="resource-backchannel">6.5 停用与删除账号的通知（OIDC Back-Channel Logout）</H3>
+          <p>
+            在接入配置页填写<strong className="text-foreground">停用通知地址</strong>后，账号被停用或删除时，ProfileHub 会立即向它发送 <Code>POST</Code>，表单字段为 <Code>logout_token</Code>。这是 RS256 签名的 JWT，头部 <Code>typ</Code> 为 <Code>logout+jwt</Code>，有效期 2 分钟。
+          </p>
+          <ul className="list-disc space-y-2 pl-5">
+            <li>
+              校验签名、<Code>typ</Code>、<Code>iss</Code>、<Code>aud</Code>、<Code>exp</Code> 和 <Code>events</Code>。<Code>events</Code> 必含 <Code>http://schemas.openid.net/event/backchannel-logout</Code>，并以 RISC 的 <Code>account-disabled</Code> 或 <Code>account-purged</Code> 说明原因。
+            </li>
+            <li>
+              结束该 <Code>(iss, sub)</Code> 在 <Code>toe</Code>（事件发生时间）及之前建立的会话，并暂停该用户本人的 API Key 等长期凭据。
+            </li>
+            <li>
+              按 <Code>jti</Code> 去重。若该用户已有 <Code>iat</Code> 晚于 <Code>toe</Code> 的登录，说明通知晚到，不要再暂停。恢复账号不发通知，用户重新登录后即可解除暂停。
+            </li>
+            <li>
+              成功返回 200 或 204，没有对应用户时也返回 200。其他状态会重试，最长 72 小时。请仍为会话设置有限时长作为兜底。
+            </li>
+          </ul>
         </section>
 
         {/* 第 7 章 */}
