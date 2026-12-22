@@ -129,6 +129,7 @@ CREATE TABLE IF NOT EXISTS "UserRole" (
     "userId" TEXT NOT NULL,
     "roleId" TEXT NOT NULL,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "expiresAt" DATETIME,
     PRIMARY KEY ("userId", "roleId"),
     CONSTRAINT "UserRole_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "UserRole_roleId_fkey" FOREIGN KEY ("roleId") REFERENCES "Role" ("id") ON DELETE CASCADE ON UPDATE CASCADE
@@ -237,6 +238,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "VerificationToken_identifier_token_key" ON "V
 CREATE UNIQUE INDEX IF NOT EXISTS "Role_applicationId_name_key" ON "Role"("applicationId", "name");
 CREATE UNIQUE INDEX IF NOT EXISTS "Role_applicationId_code_key" ON "Role"("applicationId", "code");
 CREATE UNIQUE INDEX IF NOT EXISTS "Role_applicationId_default_key" ON "Role"("applicationId") WHERE "isDefault" = 1;
+CREATE INDEX IF NOT EXISTS "UserRole_expiresAt_idx" ON "UserRole"("expiresAt") WHERE "expiresAt" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "Role_tenantId_idx" ON "Role"("tenantId");
 CREATE INDEX IF NOT EXISTS "RoleChangeLog_tenantId_createdAt_idx" ON "RoleChangeLog"("tenantId", "createdAt");
 CREATE UNIQUE INDEX IF NOT EXISTS "Application_tenantId_name_key" ON "Application"("tenantId", "name");

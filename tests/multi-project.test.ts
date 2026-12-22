@@ -53,6 +53,7 @@ const { POST: token } = await import('../src/app/oauth/token/route.ts')
 const { GET: userinfo } = await import('../src/app/oauth/userinfo/route.ts')
 const { POST: introspect } = await import('../src/app/oauth/introspect/route.ts')
 const { GET: health } = await import('../src/app/api/health/route.ts')
+const { GET: cron } = await import('../src/app/api/cron/logout-notices/route.ts')
 const jwt = await import('../src/lib/oauth2/jwt-as.ts')
 const data = await import('../src/lib/data-access.ts')
 const security = await import('../src/lib/security-data-access.ts')
@@ -431,6 +432,8 @@ test('deployment upgrades old, partly migrated and empty databases, and can be r
     .replace(/CREATE[^;]+"RoleChangeLog"[^;]+;/g, '')
     .replace(/CREATE UNIQUE INDEX IF NOT EXISTS "Role_applicationId_name_key"[^;]+;/, 'CREATE UNIQUE INDEX "Role_tenantId_name_key" ON "Role"("tenantId", "name");')
     .replace(/CREATE[^;]+"Role_(applicationId_code_key|applicationId_default_key|tenantId_idx)"[^;]+;/g, '')
+    .replace(/CREATE TABLE IF NOT EXISTS "UserRole" \([^;]+;/, (table) => table.replace(/^ +"expiresAt".*\n/m, ''))
+    .replace(/CREATE[^;]+"UserRole_expiresAt_idx"[^;]+;/, '')
     .replace(/CREATE TABLE IF NOT EXISTS "(EmailToken|OAuth2Grant|LogoutNotice)"[\s\S]*?\n\);|CREATE INDEX IF NOT EXISTS "(EmailToken|LogoutNotice)_.*/g, '')
   const columns = async (client: Client) => (await client.execute(`SELECT t.name AS t, c.name AS c FROM sqlite_master t, pragma_table_info(t.name) c
     WHERE t.type = 'table' AND t.name NOT IN ('SchemaMigration','sqlite_sequence') ORDER BY 1, 2`)).rows.map((r) => `${r.t}.${r.c}`)
@@ -452,7 +455,7 @@ test('deployment upgrades old, partly migrated and empty databases, and can be r
     assert.equal((await old.execute('SELECT "accessPolicy" FROM "OAuth2Client"')).rows[0].accessPolicy, 'anyone')
     assert.deepEqual([await count(old, 'Permission'), await count(old, 'RolePermission'), await count(old, 'UserRole')], [22, 22, 1])
     await deployDatabase(old, () => {})
-    assert.deepEqual([await count(old, 'SchemaMigration'), await count(old, 'Application'), await count(old, 'Permission')], [6, 2, 22])
+    assert.deepEqual([await count(old, 'SchemaMigration'), await count(old, 'Application'), await count(old, 'Permission')], [7, 2, 22])
     // 升级前登录过哪些应用没有记录，按全部登录过处理
     assert.equal(await count(old, 'OAuth2Grant'), 1)
   })
@@ -765,8 +768,8 @@ async function createShop(slug: string, oauthBody: Record<string, unknown> = {})
   const make = async (body: object) => (await (await roles.POST(json('POST', { applicationId: p.appId, ...body }))).json()).id as string
   const guest = await make({ code: 'guest', name: '访客', permissionIds: ['read'], isDefault: true })
   const clerk = await make({ code: 'clerk', name: '店员', permissionIds: ['refund'] })
-  const add = async (email: string, roleIds: string[], appId = p.appId) =>
-    codeOf(await assignments.POST(json('POST', { email, roleIds }), ctx(appId)))
+  const add = async (email: string, roleIds: string[], appId = p.appId, expiresAt?: string | null) =>
+    codeOf(await assignments.POST(json('POST', { email, roleIds, expiresAt }), ctx(appId)))
   const set = async (userId: string, roleIds: string[]) =>
     (await assignment.PUT(json('PUT', { roleIds }), { params: Promise.resolve({ id: p.appId, userId }) })).status
   const list = async (query = '') =>
@@ -776,7 +779,11 @@ async function createShop(slug: string, oauthBody: Record<string, unknown> = {})
     as('alice', p.tenantId)
     return [body.permissions, body.role_codes]
   }
-  return { ...p, guest, clerk, add, set, list, claims }
+  const change = async (userId: string, body: object, appId = p.appId) =>
+    codeOf(await assignment.PUT(json('PUT', body), { params: Promise.resolve({ id: appId, userId }) }))
+  /** 让某人的角色立即到期 */
+  const expire = (userId: string) => q(`UPDATE "UserRole" SET "expiresAt" = ? WHERE "userId" = ?`, [new Date(Date.now() - 1).toISOString(), userId])
+  return { ...p, guest, clerk, add, set, list, claims, change, expire }
 }
 
 test('the default role covers everyone without a role of their own', async () => {
@@ -880,4 +887,86 @@ test('applications can admit only people who were given a role', async () => {
   assert.equal((await (await oauth.GET(json('GET'), ctx(s.appId))).json()).accessPolicy, 'role_assigned')
   await q(`UPDATE "OAuth2Client" SET "accessPolicy" = 'future' WHERE "clientId" = ?`, [s.clientId])
   assert.equal(await attempt('dave'), 'access_denied', '无法识别的策略按最严格处理')
+})
+
+const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString()
+
+test('an expired role stops counting everywhere at once, and the sweep records it', async () => {
+  const s = await createShop('expiry', { accessPolicy: 'role_assigned' })
+  await s.add('dave@example.test', [s.clerk], s.appId, inDays(7))
+  const tokens = await login(s, 'dave')
+  assert.deepEqual((await (await readUserinfo(tokens.access_token)).json()).role_codes, ['clerk'])
+  await s.expire('dave')
+  assert.equal((await readUserinfo(tokens.access_token)).status, 401)
+  assert.equal((await refresh(s, tokens.refresh_token)).status, 400)
+  as('alice', s.tenantId)
+  assert.equal((await s.list()).total, 0)
+  assert.ok(!JSON.stringify(await (await roles.GET(json('GET'))).json()).includes('Dave'))
+  assert.equal((await s.change('dave', { roleIds: [s.clerk] }))[0], 404, '到期后须重新按邮箱分配')
+  await q(`UPDATE "OAuth2Client" SET "accessPolicy" = 'anyone' WHERE "clientId" = ?`, [s.clientId])
+  assert.deepEqual(await s.claims('dave'), [['order:read'], ['guest']], '到期后按默认角色计算')
+
+  const expiredAt = String((await one(`SELECT "expiresAt" FROM "UserRole" WHERE "userId" = 'dave'`)).expiresAt)
+  await q('DELETE FROM "RoleChangeLog"')
+  assert.equal((await cron()).status, 200)
+  assert.equal((await cron()).status, 200)
+  assert.equal((await q(`SELECT 1 FROM "UserRole" WHERE "userId" = 'dave'`)).rows.length, 0)
+  const log = (await (await roleChanges.GET(new NextRequest(`${issuer}/api/role-changes`))).json()).items
+  assert.deepEqual(log.map((i: { action: string; actor: null; target: { id: string }; createdAt: string; detail: object }) =>
+    [i.action, i.actor, i.target.id, i.createdAt, i.detail]), [['revoked', null, 'dave', expiredAt, { expired: true }]])
+})
+
+test('expired console roles give no console access', async () => {
+  const s = await createShop('expiry-console')
+  const consoleApp = String((await one(`SELECT id FROM "Application" WHERE "tenantId" = ? AND code = 'rbac-admin'`, [s.tenantId])).id)
+  const builtin = String((await one(`SELECT id FROM "Role" WHERE "applicationId" = ? AND code = 'admin'`, [consoleApp])).id)
+  assert.deepEqual(await s.add('bob@example.test', [builtin], consoleApp, inDays(1)), [201, undefined])
+  as('bob', s.tenantId)
+  assert.equal((await roles.GET(json('GET'))).status, 200)
+  assert.ok((await data.listTenantPermissionCodesForUser('bob', s.tenantId)).length > 0)
+  await s.expire('bob')
+  assert.equal((await roles.GET(json('GET'))).status, 403)
+  assert.deepEqual(await data.listTenantPermissionCodesForUser('bob', s.tenantId), [])
+
+  // 负责人的内置角色不能有期限；临时持有的人成为负责人后变为长期
+  as('alice', s.tenantId)
+  assert.deepEqual(await s.change('alice', { roleIds: [builtin], expiresAt: inDays(1) }, consoleApp), [403, 'forbidden_owner_console_role'])
+  assert.deepEqual(await s.add('bob@example.test', [builtin], consoleApp, inDays(1)), [201, undefined])
+  await q(`UPDATE "UserTenant" SET "tenantRole" = 'admin' WHERE "userId" = 'bob'`)
+  as('bob', s.tenantId)
+  assert.deepEqual(await s.change('bob', { roleIds: [builtin], expiresAt: null }, consoleApp), [403, 'forbidden_console_role'], '不能给自己延期')
+  const request = await data.createOwnerTransferRequest(s.tenantId, 'alice', 'bob', inDays(1))
+  assert.equal(await data.confirmOwnerTransferRequest(request!.id, s.tenantId, 'bob'), 'ok')
+  assert.equal((await one(`SELECT "expiresAt" FROM "UserRole" WHERE "userId" = 'bob' AND "roleId" = ?`, [builtin])).expiresAt, null)
+})
+
+test('adding never shortens a role, editing sets the exact expiry, and stale edits are refused', async () => {
+  const s = await createShop('expiry-edit')
+  const until = async (roleId = s.clerk) => (await one(`SELECT "expiresAt" FROM "UserRole" WHERE "userId" = 'dave' AND "roleId" = ?`, [roleId]))?.expiresAt
+  const [week, month] = [inDays(7), inDays(30)]
+  const add = (expiresAt?: string | null) => s.add('dave@example.test', [s.clerk], s.appId, expiresAt)
+  await add(week)
+  await add(month)
+  assert.equal(await until(), month)
+  await add(week)
+  assert.equal(await until(), month)
+  assert.equal((await s.change('dave', { roleIds: [s.clerk, s.guest] }))[0], 200)
+  assert.deepEqual([await until(), await until(s.guest)], [month, null], '省略时已有的不变，新增的长期有效')
+  assert.equal((await s.change('dave', { roleIds: [s.clerk], expiresAt: week }))[0], 200)
+  assert.equal(await until(), week)
+  await add()
+  assert.equal(await until(), null)
+  await add(week)
+  assert.equal(await until(), null)
+  for (const bad of [inDays(-1), 'tomorrow', '2099-01-01']) assert.equal((await add(bad))[0], 400, bad)
+  assert.equal((await s.change('dave', { roleIds: [s.clerk], expiresAt: '2099-01-01T00:00:00+08:00' }))[0], 200)
+  assert.equal(await until(), '2098-12-31T16:00:00.000Z')
+
+  // 页面打开期间角色到期，保存时不能把它变成长期
+  await s.add('bob@example.test', [s.clerk], s.appId, week)
+  await s.expire('bob')
+  const stale = { roleIds: [s.clerk], previousRoleIds: [s.clerk] }
+  assert.deepEqual(await s.change('bob', stale), [409, 'roles_changed'])
+  assert.deepEqual(await codeOf(await user.PUT(json('PUT', { name: String((await one(`SELECT name FROM "User" WHERE id = 'bob'`)).name), email: 'bob@example.test', ...stale }), ctx('bob'))), [409, 'roles_changed'])
+  assert.equal((await s.change('bob', { ...stale, previousRoleIds: [] }))[0], 200)
 })

@@ -1,6 +1,7 @@
 import { getDb } from '@/lib/db'
 import { OAuthClientInputError } from '@/lib/oauth2/client-uris'
 import { getOAuth2ClientByClientId, type OAuth2ClientRow } from '@/lib/oauth2/store'
+import { activeGrant } from '@/lib/role-expiry'
 import { tenantArchivedBlocksOAuthIssuance } from '@/lib/tenant-lifecycle'
 
 export const OAUTH_ACCESS_POLICIES = ['anyone', 'tenant_members', 'role_assigned'] as const
@@ -25,7 +26,7 @@ export async function userMayAccessClient(client: OAuth2ClientRow, userId: strin
     args: [userId, client.applicationTenantId],
   } : {
     sql: `SELECT 1 FROM "UserRole" ur JOIN "Role" r ON r."id" = ur."roleId"
-          WHERE ur."userId" = ? AND r."applicationId" = ? LIMIT 1`,
+          WHERE ur."userId" = ? AND r."applicationId" = ? AND ${activeGrant('ur')} LIMIT 1`,
     args: [userId, client.applicationId],
   })
   return !!r.rows[0]
@@ -57,7 +58,7 @@ export type ApplicationGrants = { permissions: string[]; roles: string[]; role_c
 
 /**
  * 用户在某应用下的权限码，以及在该应用中的角色名和角色编码。不包含其他应用的数据。
- * 没有在该应用单独分配角色的人按应用的默认角色计算；分配过任意角色后，默认角色不再叠加。
+ * 没有在该应用单独分配角色的人按应用的默认角色计算；分配过任意角色后，默认角色不再叠加；到期的分配不算。
  * 角色名可能被改名，下游应按 `role_codes` 判断。
  */
 export async function getApplicationGrants(userId: string, applicationId: string): Promise<ApplicationGrants> {
@@ -70,8 +71,8 @@ export async function getApplicationGrants(userId: string, applicationId: string
             AND p."featureId" IN (SELECT "id" FROM "Feature" WHERE "applicationId" = a."id")
           WHERE r."applicationId" = ? AND CASE
             WHEN EXISTS (SELECT 1 FROM "UserRole" ur JOIN "Role" x ON x."id" = ur."roleId"
-              WHERE ur."userId" = ? AND x."applicationId" = r."applicationId")
-            THEN EXISTS (SELECT 1 FROM "UserRole" ur WHERE ur."userId" = ? AND ur."roleId" = r."id")
+              WHERE ur."userId" = ? AND x."applicationId" = r."applicationId" AND ${activeGrant('ur')})
+            THEN EXISTS (SELECT 1 FROM "UserRole" ur WHERE ur."userId" = ? AND ur."roleId" = r."id" AND ${activeGrant('ur')})
             ELSE r."isDefault" = 1 END`,
     args: [applicationId, userId, userId],
   })

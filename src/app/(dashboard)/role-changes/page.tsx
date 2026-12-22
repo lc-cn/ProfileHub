@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { ScrollText } from 'lucide-react'
 import { DataTable, type Column } from '@/components/common/data-table'
+import { formatExpiry } from '@/components/common/role-expiry'
 import { NativeSelect } from '@/components/common/native-select'
 import { ListSkeleton, LoadFailed, NoResults, StatePanel } from '@/components/common/states'
 import { PageHeader, PageShell } from '@/components/layout/page-shell'
@@ -16,19 +17,20 @@ type Person = { id: string; name: string | null } | null
 
 interface RoleChange {
   id: string
-  action: 'granted' | 'revoked' | 'role_created' | 'role_updated' | 'role_deleted'
+  action: 'granted' | 'expiry_changed' | 'revoked' | 'role_created' | 'role_updated' | 'role_deleted'
   createdAt: string
   actor: Person
   target: Person
   application: { id: string; name: string } | null
   role: { id: string; name: string }
-  detail: { added?: string[]; removed?: string[]; previousName?: string; isDefault?: boolean }
+  detail: { added?: string[]; removed?: string[]; previousName?: string; isDefault?: boolean; expiresAt?: string | null; expired?: true }
 }
 
 type RoleChanges = { items: RoleChange[]; total: number; page: number; pageSize: number }
 
 const badgeVariants = {
   granted: 'success',
+  expiry_changed: 'tone',
   revoked: 'warning',
   role_created: 'tone',
   role_updated: 'tone',
@@ -53,6 +55,8 @@ export default function RoleChangesPage() {
       detail.added?.length && t('roleChanges.added', { codes: detail.added.join(', ') }),
       detail.removed?.length && t('roleChanges.removed', { codes: detail.removed.join(', ') }),
       detail.isDefault !== undefined && t(detail.isDefault ? 'roleChanges.setDefault' : 'roleChanges.unsetDefault'),
+      detail.expiresAt !== undefined && (detail.expiresAt ? t('expiry.until', { time: formatExpiry(detail.expiresAt, locale) }) : t('expiry.never')),
+      detail.expired && t('expiry.expired'),
     ].filter(Boolean)
     if (!parts.length) return null
     return <span className="min-w-0">{parts.map((part) => <span key={part as string} className="block break-words">{part}</span>)}</span>

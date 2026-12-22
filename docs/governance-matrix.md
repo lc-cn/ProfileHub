@@ -57,8 +57,8 @@
 | `/api/applications/[id]/oauth` | PUT | — | `oauth_client:write` | |
 | `/api/applications/[id]/oauth` | DELETE | — | `oauth_client:write` | |
 | `/api/applications/[id]/assignments` | GET | — | `role:read` | 单独分配过角色的人；组织外账号的邮箱只显示一部分 |
-| `/api/applications/[id]/assignments` | POST | owner / admin | `user:update` | 按邮箱加角色，已有的保留；控制台角色仅 owner，且只能给成员 |
-| `/api/applications/[id]/assignments/[userId]` | PUT | owner / admin | `user:update` | 改为给定的角色，空列表表示全部收回 |
+| `/api/applications/[id]/assignments` | POST | owner / admin | `user:update` | 按邮箱加角色，已有的保留；可带 `expiresAt`，对已有角色只延长不缩短；控制台角色仅 owner，且只能给成员 |
+| `/api/applications/[id]/assignments/[userId]` | PUT | owner / admin | `user:update` | 改为给定的角色，空列表表示全部收回；`expiresAt` 用于全部所给角色，省略时已有的不变；带 `previousRoleIds` 时，角色已被别人改动或已到期则返回 409 `roles_changed` |
 | `/api/system-config` | GET | — | `system_config:read` | |
 | `/api/system-config` | PUT | 平台管理员 | `system_config:update` | 配置对整个部署生效 |
 
@@ -87,6 +87,7 @@
 - 不是 owner / admin 的成员即使有 `role:update`，也只能往角色里加入自己在该应用已有的权限。
 - **每个应用最多一个默认角色**（`Role.isDefault`）。在本应用没有单独分配角色的人按它计算，查询时得出，不写入 `UserRole`；分配过任意角色后不再叠加。它对所有能登录的人生效，因此只有 owner / admin 能指定它或给它增加权限，控制台应用不能设置。
 - **角色可以分配给组织外的人**，仅限业务应用。按完整邮箱查找，对方须已验证邮箱、未停用、且不由其他组织管理。找不到时统一返回 `account_not_found`，不说明原因，失败次数过多会限流。
+- **角色可以设到期时间**（`UserRole.expiresAt`，UTC，空为长期）。到期后所有查询立即不再计入，对方改按默认角色计算；登录范围为 `role_assigned` 时不能再登录。记录由每日任务 `/api/cron/logout-notices` 或下一次授权变更清理，授权记录中的操作者为“系统”，时间为到期时间。owner 的内置管理员角色不能设期限。新增读取 `UserRole` 来授予访问的查询时，必须加上 `src/lib/role-expiry.ts` 的条件。
 - 升级前没有任何权限的旧角色无法判断归属，`applicationId` 为空，选定应用后才能分配。
 
 每次分配、收回以及角色的新建、修改和删除都写入 `RoleChangeLog`，与变更同时成功或失败。随应用、功能或权限删除而发生的变化也会记录；本人注销账号不逐条记录。
