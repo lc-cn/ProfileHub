@@ -1406,11 +1406,11 @@ export async function updateUser(
       if (data.password) await dropRecoveryLinks(tx, id)
       if (next.status !== current.status) await onStatusChange(tx, id, next.status, current.updatedAt)
       await tx.execute({
-        // 换邮箱后原有的验证状态不再成立
-        sql: `UPDATE "User" SET "emailVerified"=CASE WHEN "email"=? THEN "emailVerified" ELSE NULL END,
+        // 换邮箱后原有的验证状态不再成立；他人代设密码后，也要由本人重新验证
+        sql: `UPDATE "User" SET "emailVerified"=CASE WHEN "email"=? AND ?=0 THEN "emailVerified" ELSE NULL END,
                 "name"=?, "email"=?, "avatar"=?, "status"=?, "password"=COALESCE(?, "password"),
                 "credentialVersion"="credentialVersion"+?, "updatedAt"=? WHERE "id"=?`,
-        args: [next.email, next.name, next.email, next.avatar, next.status ? 1 : 0,
+        args: [next.email, data.password && actorUserId !== id ? 1 : 0, next.name, next.email, next.avatar, next.status ? 1 : 0,
           data.password ? hashPassword(data.password) : null, revokeSessions ? 1 : 0, nowIso(), id],
       })
     }
