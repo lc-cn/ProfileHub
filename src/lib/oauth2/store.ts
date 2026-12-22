@@ -254,7 +254,7 @@ export async function consumeAuthorizationCode(code: string, binding: {
 }
 
 /** 按 clientId 关联且没有外键的表，删除客户端时须一并清理 */
-export const OAUTH_CLIENT_TABLES = ['OAuth2RefreshToken', 'OAuth2AuthorizationCode', 'OAuth2Grant', 'LogoutNotice']
+export const OAUTH_CLIENT_TABLES = ['OAuth2RefreshToken', 'OAuth2AuthorizationCode', 'OAuth2Grant', 'OAuth2Consent', 'LogoutNotice']
 
 /** 记录用户登录过的应用，停用账号时据此通知 */
 export async function recordGrant(userId: string, clientId: string): Promise<void> {

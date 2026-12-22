@@ -6,7 +6,7 @@ import { listBrowserAccounts } from '@/lib/browser-accounts'
 import { userMayAccessClient } from '@/lib/oauth2/client-access'
 import { authorizeCallbackPath, selectAccountRequested } from '@/lib/oauth2/reauth'
 import { validateAuthorizeSearchParams } from '@/lib/oauth2/validate-authorize'
-import { getOAuth2ClientByClientId } from '@/lib/oauth2/store'
+import { getOAuth2ClientByClientId, isPublicClient } from '@/lib/oauth2/store'
 
 type SearchParams = Record<string, string | string[] | undefined>
 
@@ -47,5 +47,5 @@ export default async function OAuthConsentPage({ searchParams }: { searchParams:
   return <ConsentView logoUri={row?.logoUrl} applicationName={appName}
     account={{ id: userId, label: session?.user?.email || session?.user?.name || '' }}
     accounts={await listBrowserAccounts(await headers())} allowed={!!userId && (await userMayAccessClient(client, userId))}
-    accessPolicy={client.accessPolicy} choose={selectAccountRequested(sp)} addAccountUrl={addAccountUrl} redirectUri={redirectUri} fields={fields} links={links} />
+    accessPolicy={client.accessPolicy} choose={selectAccountRequested(sp)} remembers={!isPublicClient(client)} addAccountUrl={addAccountUrl} redirectUri={redirectUri} fields={fields} links={links} />
 }

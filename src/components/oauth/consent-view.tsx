@@ -18,7 +18,7 @@ const scopeDescriptions: Record<string, [string, string]> = {
   offline_access: ['允许应用在访问令牌过期后使用刷新令牌继续访问已同意的信息，直到刷新令牌过期或被撤销。', 'Let the app renew access to the information you approve until its refresh token expires or is revoked.'],
 }
 
-export function ConsentView({ applicationName, logoUri, account, accounts, allowed, accessPolicy, choose, addAccountUrl, redirectUri, fields, links }: {
+export function ConsentView({ applicationName, logoUri, account, accounts, allowed, accessPolicy, choose, remembers, addAccountUrl, redirectUri, fields, links }: {
   applicationName: string; logoUri?: string | null; account: { id: string; label: string }
   /** 这个浏览器里已登录的账号 */
   accounts: BrowserAccount[]
@@ -27,6 +27,8 @@ export function ConsentView({ applicationName, logoUri, account, accounts, allow
   accessPolicy: OAuthAccessPolicy
   /** 应用要求用户选择账号 */
   choose: boolean
+  /** 同意后，下次登录这个应用不再询问 */
+  remembers: boolean
   addAccountUrl: string; redirectUri: string; fields: Record<string, string>
   links: { href: string; kind: 'home' | 'privacy' | 'terms' }[]
 }) {
@@ -100,6 +102,7 @@ export function ConsentView({ applicationName, logoUri, account, accounts, allow
             </div>
           ) : null}
         </div>
+        {allowed && remembers ? <p className="text-[0.8125rem] leading-5 text-muted-foreground">{t('consent.remembers')}</p> : null}
         <form method="post" action="/api/oauth/consent" className="flex flex-col gap-3 sm:flex-row-reverse">
           {Object.entries(fields).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
           <input type="hidden" name="account" value={account.id} />
