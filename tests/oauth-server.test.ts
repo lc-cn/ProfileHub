@@ -21,6 +21,7 @@ const { GET: discovery } = await import('../src/app/.well-known/openid-configura
 const { GET: logout } = await import('../src/app/oauth/logout/route.ts')
 const { GET: completeLogout } = await import('../src/app/oauth/logout/complete/route.ts')
 const store = await import('../src/lib/oauth2/store.ts')
+const { verifyLogoutTicket } = await import('../src/lib/oauth2/logout-ticket.ts')
 const jwt = await import('../src/lib/oauth2/jwt-as.ts')
 const { validateAuthorizeSearchParams } = await import('../src/lib/oauth2/validate-authorize.ts')
 const issuer = 'https://idp.example.test'
@@ -181,15 +182,17 @@ test('logout uses a signed same-origin callback, requires confirmation, then ret
   const params = new URLSearchParams({ id_token_hint: hint, post_logout_redirect_uri: 'https://rp.example.test/logged-out', state: 'logout-state' })
   const response = await logout(new NextRequest(`${issuer}/oauth/logout?${params}`))
   assert.equal(response.status, 303)
-  const signout = new URL(response.headers.get('location')!)
-  assert.equal(signout.pathname, '/api/auth/signout')
-  const callback = signout.searchParams.get('callbackUrl')!
-  assert.equal(new URL(callback).origin, issuer)
-  assert.equal((await completeLogout(new NextRequest(callback))).status, 400)
+  const confirmation = new URL(response.headers.get('location')!)
+  assert.equal(confirmation.origin + confirmation.pathname, `${issuer}/logout`)
+  assert.equal((await verifyLogoutTicket(confirmation.searchParams.get('ticket')!)).subject, 'user')
+  const callback = `${issuer}/oauth/logout/complete${confirmation.search}`
+  assert.equal((await completeLogout(new NextRequest(callback))).headers.get('location'), confirmation.toString(), '仍登录时回到确认页')
+  session = { user: { id: 'another' } }
+  assert.equal((await completeLogout(new NextRequest(callback))).headers.get('location'), 'https://rp.example.test/logged-out?state=logout-state', '其他账号可以保持登录')
   session = null
   const completed = await completeLogout(new NextRequest(callback))
   assert.equal(completed.headers.get('location'), 'https://rp.example.test/logged-out?state=logout-state')
-  assert.equal((await completeLogout(new NextRequest(`${issuer}/oauth/logout/complete?ticket=forged`))).status, 400)
+  assert.equal((await completeLogout(new NextRequest(`${issuer}/oauth/logout/complete?ticket=forged`))).headers.get('location'), `${issuer}/logout`, '伪造的票据不能决定去向')
   assert.equal((await logout(new NextRequest(`${issuer}/oauth/logout`))).status, 303)
 })
 
@@ -219,25 +222,24 @@ test('public client completes authorization with PKCE and without a secret', asy
   assert.equal(res.status, 200)
 })
 
-test('real Auth.js confirmation clears the session cookie and preserves the signed local callback', async () => {
+test('real Auth.js sign-out clears the session cookie, and its default pages are replaced', async () => {
   const { handlers } = await import('../src/auth.ts')
   const { encode } = await import('next-auth/jwt')
   const sessionName = '__Secure-authjs.session-token'
   const sessionToken = await encode({ secret: process.env.NEXTAUTH_SECRET!, salt: sessionName,
     token: { sub: 'user' }, maxAge: 3600 })
-  const start = await logout(new NextRequest(`${issuer}/oauth/logout?client_id=client&post_logout_redirect_uri=https%3A%2F%2Frp.example.test%2Flogged-out`))
-  const signoutUrl = start.headers.get('location')!
-  const confirmation = await handlers.GET(new NextRequest(signoutUrl, {
-    headers: { cookie: `${sessionName}=${sessionToken}` },
-  }))
-  assert.equal(confirmation.status, 200)
-  const html = await confirmation.text()
-  const csrf = /name="csrfToken" value="([^"]+)"/.exec(html)?.[1]
-  assert.ok(csrf)
-  const cookies = [`${sessionName}=${sessionToken}`, ...confirmation.headers.getSetCookie().map(c => c.split(';')[0])].join('; ')
-  const signedOut = await handlers.POST(request('/api/auth/signout', { csrfToken: csrf }, { cookie: cookies }))
+  for (const [page, target] of [['signout', '/logout'], ['error?error=Configuration', '/login'], ['verify-request', '/login']]) {
+    const res = await handlers.GET(new NextRequest(`${issuer}/api/auth/${page}`))
+    assert.equal(res.status, 302, page)
+    assert.equal(new URL(res.headers.get('location')!, issuer).pathname, target, page)
+  }
+  const csrfResponse = await handlers.GET(new NextRequest(`${issuer}/api/auth/csrf`))
+  const { csrfToken } = await csrfResponse.json()
+  const cookies = [`${sessionName}=${sessionToken}`, ...csrfResponse.headers.getSetCookie().map(c => c.split(';')[0])].join('; ')
+  const callbackUrl = '/oauth/logout/complete?ticket=x'
+  const signedOut = await handlers.POST(request('/api/auth/signout', { csrfToken, callbackUrl }, { cookie: cookies }))
   assert.equal(signedOut.status, 302)
-  assert.equal(signedOut.headers.get('location'), new URL(signoutUrl).searchParams.get('callbackUrl'))
+  assert.equal(signedOut.headers.get('location'), issuer + callbackUrl)
   assert.ok(signedOut.headers.getSetCookie().some(c => c.startsWith(`${sessionName}=`) && c.includes('Max-Age=0')))
 })
 

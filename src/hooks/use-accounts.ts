@@ -32,6 +32,7 @@ export function useAccounts() {
     busy,
     error,
     switchTo: (accountId: string, destination: string) => run(accountId, '/api/auth/accounts/switch', { accountId }, destination),
-    signOutAll: () => run('all', '/api/auth/accounts/signout', { all: true }, '/login'),
+    signOutOne: (accountId: string, destination: string) => run(accountId, '/api/auth/accounts/signout', { accountId }, destination),
+    signOutAll: (destination = '/login') => run('all', '/api/auth/accounts/signout', { all: true }, destination),
   }
 }

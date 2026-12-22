@@ -35,6 +35,7 @@ test('the sign-in page is reachable again only when a fresh sign-in is requested
   assert.equal(await visit('/login?reauth=1&callbackUrl=/profile', member), null)
   assert.equal(await visit('/login?add=1', member), null)
   assert.equal(await visit('/recover/mfa?token=x', null), null)
+  for (const auth of [null, member, admin]) assert.equal(await visit('/logout?ticket=x', auth), null)
   const login = (await visit('/oauth/authorize?client_id=c&prompt=login', null))!
   const callback = new URL(login.searchParams.get('callbackUrl')!, login)
   assert.deepEqual([login.pathname, callback.pathname, callback.searchParams.get('prompt')], ['/login', '/oauth/authorize', 'login'])
