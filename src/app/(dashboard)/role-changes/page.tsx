@@ -22,7 +22,7 @@ interface RoleChange {
   target: Person
   application: { id: string; name: string } | null
   role: { id: string; name: string }
-  detail: { added?: string[]; removed?: string[]; previousName?: string }
+  detail: { added?: string[]; removed?: string[]; previousName?: string; isDefault?: boolean }
 }
 
 type RoleChanges = { items: RoleChange[]; total: number; page: number; pageSize: number }
@@ -52,6 +52,7 @@ export default function RoleChangesPage() {
       detail.previousName && t('roleChanges.renamedFrom', { name: detail.previousName }),
       detail.added?.length && t('roleChanges.added', { codes: detail.added.join(', ') }),
       detail.removed?.length && t('roleChanges.removed', { codes: detail.removed.join(', ') }),
+      detail.isDefault !== undefined && t(detail.isDefault ? 'roleChanges.setDefault' : 'roleChanges.unsetDefault'),
     ].filter(Boolean)
     if (!parts.length) return null
     return <span className="min-w-0">{parts.map((part) => <span key={part as string} className="block break-words">{part}</span>)}</span>

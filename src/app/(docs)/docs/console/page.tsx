@@ -42,9 +42,12 @@ export default function DocsConsolePage() {
       </section>
 
       <section className="space-y-4">
-        <h2 className="docs-article-h2">角色（/roles）</h2>
+        <h2 className="docs-article-h2">角色（应用详情的“角色”标签）</h2>
         <p>
-          <strong className="text-foreground">角色</strong>是租户内权限的集合：为角色勾选若干 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">Permission</code> 后，再将角色分配给用户即完成授权。
+          <strong className="text-foreground">角色</strong>是租户内权限的集合：为角色勾选若干 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">Permission</code> 后，再将角色分配给用户即完成授权。每个角色只属于一个应用。
+        </p>
+        <p>
+          可以把一个角色设为<strong className="text-foreground">默认角色</strong>，没有单独分配角色的人登录后都按它计算。角色也可以分配给组织外的人，对方须已注册并验证邮箱。
         </p>
         <p>
           典型 RBAC 权限码与 API 映射见治理矩阵文档；常量定义在{' '}

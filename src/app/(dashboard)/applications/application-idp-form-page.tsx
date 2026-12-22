@@ -270,6 +270,7 @@ export function ApplicationIdpFormPage({ applicationId, issuer, applicationName,
                   <NativeSelect {...control} value={form.accessPolicy} onChange={(e) => patch({ accessPolicy: e.target.value as OAuth2ClientFormState['accessPolicy'] })}>
                     <option value="anyone">{t('oauth2Clients.accessAnyone')}</option>
                     <option value="tenant_members">{t('oauth2Clients.accessTenantMembers')}</option>
+                    <option value="role_assigned">{t('oauth2Clients.accessRoleAssigned')}</option>
                   </NativeSelect>
                 )}
               </Field>

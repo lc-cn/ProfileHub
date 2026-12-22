@@ -4,5 +4,6 @@ import { PermissionCodes as P, type PermissionCode } from './permission-codes.ts
 export const APPLICATION_TABS: readonly { segment: string; labelKey: string; permission: PermissionCode }[] = [
   { segment: 'idp', labelKey: 'console.tabLogin', permission: P.OAUTH_CLIENT_READ },
   { segment: 'permissions', labelKey: 'console.tabPermissions', permission: P.FEATURE_READ },
+  { segment: 'roles', labelKey: 'console.tabRoles', permission: P.ROLE_READ },
   { segment: 'settings', labelKey: 'console.tabSettings', permission: P.APPLICATION_READ },
 ]

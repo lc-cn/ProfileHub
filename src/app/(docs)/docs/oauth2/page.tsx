@@ -199,7 +199,7 @@ export default async function OAuth2DocsPage() {
               <strong className="text-foreground">Scope</strong>：在控制台勾选允许的 scope；若需 <Code>refresh_token</Code>，须同时勾选允许 refresh 授权，并在授权请求中包含 <Code>offline_access</Code>（且该 scope 在白名单内）。勾选 <Code>permissions</Code> 后，应用可以读取用户在本应用下的角色与权限码。
             </li>
             <li>
-              <strong className="text-foreground">谁可以登录</strong>：默认所有 ProfileHub 用户；设为“仅本组织成员”后，其他用户会带着 <Code>error=access_denied</Code> 回到回调地址。停用应用会立即停止授权、换令牌与刷新。
+              <strong className="text-foreground">谁可以登录</strong>：默认所有 ProfileHub 用户；设为“仅本组织成员”后，其他用户会带着 <Code>error=access_denied</Code> 回到回调地址；设为“仅已分配角色的人”后，只有在“角色”标签里单独分配过角色的人能登录。停用应用会立即停止授权、换令牌与刷新。
             </li>
             <li>
               <strong className="text-foreground">要求重新登录</strong>：授权请求可带 <Code>prompt=login</Code> 或 <Code>max_age</Code>（秒）。下游必须校验 ID Token 里的 <Code>auth_time</Code> 和 <Code>sub</Code>，不能只依赖请求参数。
@@ -396,7 +396,7 @@ export default async function OAuth2DocsPage() {
               请求头：<Code>Authorization: Bearer {'{access_token}'}</Code>
             </li>
             <li>
-              响应为 JSON，至少包含 <Code>sub</Code>。请用 <Code>(iss, sub)</Code> 识别用户；<Code>email_verified</Code> 为 false 时，不要按邮箱匹配已有账号或授予权限。在 access token 的 scope 包含 <Code>email</Code> / <Code>profile</Code> 时返回对应声明（如 <Code>email</Code>、<Code>name</Code>、<Code>picture</Code>）。包含 <Code>permissions</Code> 时返回 <Code>permissions</Code>（权限码）、<Code>roles</Code>（角色名）与 <Code>role_codes</Code>（角色编码）三个字符串数组，只含本应用的数据；角色名可能被修改，不能按 <Code>roles</Code> 授权，请用 <Code>role_codes</Code> 或 <Code>permissions</Code>；权限调整后重新请求即可得到最新值。
+              响应为 JSON，至少包含 <Code>sub</Code>。请用 <Code>(iss, sub)</Code> 识别用户；<Code>email_verified</Code> 为 false 时，不要按邮箱匹配已有账号或授予权限。在 access token 的 scope 包含 <Code>email</Code> / <Code>profile</Code> 时返回对应声明（如 <Code>email</Code>、<Code>name</Code>、<Code>picture</Code>）。包含 <Code>permissions</Code> 时返回 <Code>permissions</Code>（权限码）、<Code>roles</Code>（角色名）与 <Code>role_codes</Code>（角色编码）三个字符串数组，只含本应用的数据；没有单独分配角色的人返回默认角色；角色名可能被修改，不能按 <Code>roles</Code> 授权，请用 <Code>role_codes</Code> 或 <Code>permissions</Code>；权限调整后重新请求即可得到最新值。
             </li>
             <li>
               令牌无效或校验失败时返回 <Code>401</Code>，JSON 形如 <Code>{'{"error":"invalid_token"}'}</Code>。

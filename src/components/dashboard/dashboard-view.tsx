@@ -43,13 +43,12 @@ export function DashboardView({ tenantName, userCount, roleCount, appCount, apps
   const stats = [
     { titleKey: 'dashboard.statUsers', value: userCount, href: '/users' },
     { titleKey: 'dashboard.statApps', value: appCount, href: '/applications' },
-    { titleKey: 'dashboard.statRoles', value: roleCount, href: '/roles' },
+    { titleKey: 'dashboard.statRoles', value: roleCount, href: '/applications' },
   ]
 
   const tasks = [
     { href: '/applications', key: 'nextApps' },
     { href: '/users', key: 'nextMembers' },
-    { href: '/roles', key: 'nextRoles' },
     { href: '/profile?tab=security', key: 'nextSecurity' },
   ].filter((task) => visible(task.href))
 
