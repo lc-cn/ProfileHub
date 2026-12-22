@@ -233,6 +233,7 @@ CREATE TABLE IF NOT EXISTS "OAuth2AuthorizationCode" (
     "codeChallenge" TEXT,
     "codeChallengeMethod" TEXT,
     "nonce" TEXT,
+    "authTime" INTEGER,
     "createdAt" TEXT NOT NULL DEFAULT (datetime('now')),
     CONSTRAINT "OAuth2AuthorizationCode_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );

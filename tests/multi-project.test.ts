@@ -5,7 +5,7 @@ import { readFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createClient, type Client } from '@libsql/client'
-import { createLocalJWKSet, jwtVerify } from 'jose'
+import { createLocalJWKSet, decodeJwt, jwtVerify } from 'jose'
 import { NextRequest } from 'next/server'
 
 type TestSession = {
@@ -13,6 +13,7 @@ type TestSession = {
   currentTenantId?: string | null
   isPlatformAdmin?: boolean
   mfaPending?: boolean
+  authTime?: number
 } | null
 let session: TestSession = null
 const issuer = 'https://idp.example.test'
@@ -95,7 +96,8 @@ type Project = Awaited<ReturnType<typeof createProject>>
 const authorizeParams = (p: Project) => ({ client_id: p.clientId, redirect_uri: redirectUri, response_type: 'code',
   scope: 'openid email offline_access permissions', state: 's', code_challenge: challenge, code_challenge_method: 'S256' })
 const errorOf = (res: Response) => new URL(res.headers.get('location')!).searchParams.get('error')
-const approve = (p: Project) => consent(form('/api/oauth/consent', { ...authorizeParams(p), action: 'approve' }, { origin: issuer }))
+const approve = (p: Project, extra: Record<string, string> = {}) =>
+  consent(form('/api/oauth/consent', { ...authorizeParams(p), ...extra, action: 'approve' }, { origin: issuer }))
 const exchange = (p: Project, code: string, secret = p.secret) => token(form('/oauth/token', { client_id: p.clientId,
   client_secret: secret, grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier }))
 const refresh = (p: Project, refresh_token: string, secret = p.secret) => token(form('/oauth/token', { client_id: p.clientId,
@@ -415,7 +417,7 @@ test('health reports readiness without details', async (t) => {
 test('deployment upgrades old, partly migrated and empty databases, and can be repeated', async () => {
   const { deployDatabase } = await import('../scripts/deploy-db.mjs')
   const schema = await readFile(new URL('../sql/schema.sql', import.meta.url), 'utf8')
-  const before010 = schema.replace(/^ +"(accessPolicy|previousClientSecret\w+|platformLockedAt|managedByTenantId)".*\n/gm, '')
+  const before010 = schema.replace(/^ +"(accessPolicy|previousClientSecret\w+|platformLockedAt|managedByTenantId|authTime)".*\n/gm, '')
   const columns = async (client: Client) => (await client.execute(`SELECT t.name AS t, c.name AS c FROM sqlite_master t, pragma_table_info(t.name) c
     WHERE t.type = 'table' AND t.name NOT IN ('SchemaMigration','sqlite_sequence') ORDER BY 1, 2`)).rows.map((r) => `${r.t}.${r.c}`)
   const count = async (client: Client, table: string) => Number((await client.execute(`SELECT COUNT(*) AS n FROM "${table}"`)).rows[0].n)
@@ -436,7 +438,7 @@ test('deployment upgrades old, partly migrated and empty databases, and can be r
     assert.equal((await old.execute('SELECT "accessPolicy" FROM "OAuth2Client"')).rows[0].accessPolicy, 'anyone')
     assert.deepEqual([await count(old, 'Permission'), await count(old, 'RolePermission'), await count(old, 'UserRole')], [22, 22, 1])
     await deployDatabase(old, () => {})
-    assert.deepEqual([await count(old, 'SchemaMigration'), await count(old, 'Application'), await count(old, 'Permission')], [1, 2, 22])
+    assert.deepEqual([await count(old, 'SchemaMigration'), await count(old, 'Application'), await count(old, 'Permission')], [2, 2, 22])
   })
   await withDb('empty', async (empty) => {
     await deployDatabase(empty, () => {})
@@ -448,4 +450,39 @@ test('deployment upgrades old, partly migrated and empty databases, and can be r
     await assert.rejects(deployDatabase(ancient, () => {}), /009/)
     assert.equal((await ancient.execute(`SELECT 1 FROM sqlite_master WHERE name = 'SchemaMigration'`)).rows.length, 0)
   })
+})
+
+test('applications can require a fresh sign-in and verify when it happened', async () => {
+  const p = await createProject('reauth')
+  const now = Math.floor(Date.now() / 1000)
+  const authorizeWith = async (extra: Record<string, string>) =>
+    new URL((await authorize(new NextRequest(`${issuer}/oauth/authorize?${new URLSearchParams({ ...authorizeParams(p), ...extra })}`))).headers.get('location')!)
+  const withAuthTime = (authTime?: number) => as('bob', null, authTime === undefined ? {} : { authTime })
+
+  withAuthTime(now - 3600)
+  assert.equal((await authorizeWith({})).pathname, '/oauth/consent')
+  assert.equal((await authorizeWith({ max_age: '7200' })).pathname, '/oauth/consent')
+  const mustSignIn: Record<string, string>[] = [{ prompt: 'login' }, { max_age: '60' }, { max_age: '0' }, { prompt: 'login consent' },
+    { prompt: 'login', login_after: String(now - 3600) }, { prompt: 'login', login_after: String(now + 60) }]
+  for (const extra of mustSignIn) {
+    const login = await authorizeWith(extra)
+    assert.deepEqual([login.pathname, login.searchParams.get('reauth')], ['/login', '1'], JSON.stringify(extra))
+  }
+  withAuthTime(undefined)
+  assert.equal((await authorizeWith({ max_age: '7200' })).pathname, '/login', '没有登录时间的旧会话须重新登录')
+  assert.equal((await authorizeWith({ max_age: '-1' })).searchParams.get('error'), 'invalid_request')
+  assert.equal((await authorizeWith({ prompt: 'select_account' })).searchParams.get('error'), 'invalid_request')
+
+  // 重新登录后带着本站写入的时间回来，不再重复要求；同意时再次检查
+  withAuthTime(now - 3600)
+  const callback = new URL((await authorizeWith({ prompt: 'login' })).searchParams.get('callbackUrl')!, issuer)
+  const back = Object.fromEntries(callback.searchParams)
+  assert.equal(new URL((await approve(p, back)).headers.get('location')!).pathname, '/login')
+  withAuthTime(Number(back.login_after))
+  assert.equal((await authorizeWith(back)).pathname, '/oauth/consent')
+  const code = new URL((await approve(p, back)).headers.get('location')!).searchParams.get('code')!
+  const tokens = await (await exchange(p, code)).json()
+  assert.equal(decodeJwt(tokens.id_token).auth_time, Number(back.login_after))
+  const refreshed = await (await refresh(p, tokens.refresh_token)).json()
+  assert.equal(decodeJwt(refreshed.id_token).auth_time, undefined)
 })

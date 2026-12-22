@@ -19,7 +19,10 @@ async function check(fn: () => Promise<unknown>): Promise<'ok' | 'error'> {
 /** 供部署平台和监控探测；只返回状态，不暴露错误细节。 */
 export async function GET() {
   const [database, oidc, rateLimit] = await Promise.all([
-    check(() => getDb().execute('SELECT "accessPolicy" FROM "OAuth2Client" LIMIT 1')),
+    check(() => getDb().batch([
+      'SELECT "accessPolicy" FROM "OAuth2Client" LIMIT 1',
+      'SELECT "authTime" FROM "OAuth2AuthorizationCode" LIMIT 1',
+    ])),
     check(async () => { getOAuthIssuer(); await oauthSigningAlgsSupported() }),
     // 缺少 pepper 时登录限流会放行，必须在部署检查中暴露出来
     check(async () => getRateLimitPepperHex()),

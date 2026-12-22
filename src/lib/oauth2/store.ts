@@ -178,12 +178,13 @@ export async function insertAuthorizationCode(params: {
   codeChallenge: string | null
   codeChallengeMethod: string | null
   nonce: string | null
+  authTime?: number | null
 }) {
   const db = getDb()
   const id = newId()
   await db.execute({
-    sql: `INSERT INTO "OAuth2AuthorizationCode" ("id","code","clientId","userId","redirectUri","scope","expiresAt","codeChallenge","codeChallengeMethod","nonce")
-          VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    sql: `INSERT INTO "OAuth2AuthorizationCode" ("id","code","clientId","userId","redirectUri","scope","expiresAt","codeChallenge","codeChallengeMethod","nonce","authTime")
+          VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
     args: [
       id,
       params.code,
@@ -195,6 +196,7 @@ export async function insertAuthorizationCode(params: {
       params.codeChallenge,
       params.codeChallengeMethod,
       params.nonce,
+      params.authTime ?? null,
     ],
   })
   await pruneExpired('OAuth2AuthorizationCode')
@@ -208,6 +210,8 @@ export type ConsumedCode = {
   codeChallenge: string | null
   codeChallengeMethod: string | null
   nonce: string | null
+  /** 用户完成登录的时间（Unix 秒） */
+  authTime: number | null
 }
 
 export async function consumeAuthorizationCode(code: string, binding: {
@@ -240,6 +244,7 @@ export async function consumeAuthorizationCode(code: string, binding: {
     codeChallenge: row.codeChallenge == null ? null : String(row.codeChallenge),
     codeChallengeMethod: row.codeChallengeMethod == null ? null : String(row.codeChallengeMethod),
     nonce: row.nonce == null ? null : String(row.nonce),
+    authTime: row.authTime == null ? null : Number(row.authTime),
   }
 }
 

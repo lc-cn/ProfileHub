@@ -21,7 +21,8 @@ async function issueAccessAndId(
   client: OAuth2ClientRow,
   userId: string,
   scope: string,
-  nonce: string | null
+  nonce: string | null,
+  authTime: number | null
 ) {
   const claims = await getUserClaimsForToken(userId)
   if (!claims) return null
@@ -41,6 +42,7 @@ async function issueAccessAndId(
       sub: claims.sub,
       aud: client.clientId,
       nonce,
+      authTime,
       expiresInSeconds: accessTtl,
     }
     if (scope.split(/\s+/).includes('email') && claims.email) {
@@ -95,7 +97,7 @@ async function handleAuthorizationCode(client: OAuth2ClientRow, body: URLSearchP
   const denied = await tokenIssuanceDenied(client, consumed.userId)
   if (denied) return jsonError(400, 'invalid_grant', denied)
 
-  const bundle = await issueAccessAndId(client, consumed.userId, consumed.scope, consumed.nonce)
+  const bundle = await issueAccessAndId(client, consumed.userId, consumed.scope, consumed.nonce, consumed.authTime)
   if (!bundle) return jsonError(400, 'invalid_grant', '用户不可用')
 
   const refreshToken = await maybeIssueRefreshToken(client, bundle.claims.sub, bundle.scope)
@@ -138,7 +140,8 @@ async function handleRefreshToken(client: OAuth2ClientRow, body: URLSearchParams
   if (!scope || !scopesAllowed(scope, row.scope) || !scopesAllowed(scope, client.allowedScopes)) {
     return jsonError(400, 'invalid_scope')
   }
-  const bundle = await issueAccessAndId(client, row.userId, scope, null)
+  // 刷新不代表用户重新登录，因此不返回 auth_time
+  const bundle = await issueAccessAndId(client, row.userId, scope, null, null)
   if (!bundle) return jsonError(400, 'invalid_grant', '用户不可用')
   const rotated = await takeRefreshTokenForRotation(refreshToken, clientId, { plainToken: newRefresh, scope })
   if (!rotated) return jsonError(400, 'invalid_grant', 'refresh_token 已使用')

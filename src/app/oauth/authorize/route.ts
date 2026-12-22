@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerAuthSession } from '@/lib/session'
 import { userMayAccessClient } from '@/lib/oauth2/client-access'
+import { authorizeCallbackPath, reauthLoginUrl, reauthRequired } from '@/lib/oauth2/reauth'
 import { oauthErrRedirect, validateAuthorizeSearchParams } from '@/lib/oauth2/validate-authorize'
 
 /**
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
   const session = await getServerAuthSession()
   if (!session?.user?.id) {
     const login = new URL('/login', req.nextUrl.origin)
-    login.searchParams.set('callbackUrl', `${req.nextUrl.pathname}${req.nextUrl.search}`)
+    login.searchParams.set('callbackUrl', authorizeCallbackPath(req.nextUrl.search))
     return NextResponse.redirect(login)
   }
   if (session.mfaPending) {
@@ -24,7 +25,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.redirect(mfa)
   }
 
-  const { client, redirectUri, state } = validated.data
+  const { client, redirectUri, state, reauth } = validated.data
+  if (reauthRequired(reauth, session.authTime)) {
+    return NextResponse.redirect(reauthLoginUrl(req.nextUrl.origin, req.nextUrl.search))
+  }
   if (!(await userMayAccessClient(client, session.user.id))) {
     return oauthErrRedirect(redirectUri, 'access_denied', '当前账号不在该应用允许登录的组织内', state)
   }

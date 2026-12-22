@@ -562,6 +562,7 @@ export const zh = {
   },
   login: {
     title: '登录',
+    reauth: '为了保护账号，应用要求你重新登录后再继续。',
     orDivider: '或',
     subtitle: '使用注册邮箱与密码登录',
     email: '邮箱',

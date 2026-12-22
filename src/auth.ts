@@ -108,6 +108,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (user?.id) {
         const u = user as { requiresMfa?: boolean }
         token.sub = user.id
+        token.authTime = Math.floor(Date.now() / 1000)
         token.id = user.id
         token.name = user.name ?? undefined
         token.email = user.email ?? undefined
@@ -210,6 +211,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         ? readTenantPermissionCodesFromToken(token.tenantPermissionCodes)
         : null
       session.mfaPending = !!token.mfaPending
+      if (typeof token.authTime === 'number') session.authTime = token.authTime
       return session
     },
   },

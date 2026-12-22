@@ -155,6 +155,7 @@ export async function signIdToken(params: {
   sub: string
   aud: string
   nonce?: string | null
+  authTime?: number | null
   email?: string
   emailVerified?: boolean
   name?: string
@@ -169,6 +170,7 @@ export async function signIdToken(params: {
   if (params.name != null) body.name = params.name
   if (params.picture != null) body.picture = params.picture
   if (params.nonce) body.nonce = params.nonce
+  if (params.authTime != null) body.auth_time = params.authTime
 
   const expUnix = Math.floor(Date.now() / 1000) + ttlSeconds(params.expiresInSeconds ?? undefined)
   const rsa = await getRsaMaterial()
