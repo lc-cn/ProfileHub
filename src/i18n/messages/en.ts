@@ -349,7 +349,7 @@ export const en: Messages = {
     tenantReadDeniedCodeLabel: 'Required permission',
   },
   mfaRecovery: {
-    body: 'Someone asked by email to turn off your two-step verification and remove your passkeys. This can take effect from {{date}}. If this was not you, cancel it now and make sure your mailbox is secure.',
+    body: 'Someone asked by email to turn off your two-step verification and remove your passkeys. This can take effect from {{date}}. If this was not you, cancel it now and make sure your mailbox is secure. If you did not make the latest password reset, reset your password again as well.',
     cancel: 'Cancel request',
     cancelled: 'Request cancelled. The link in the email no longer works.',
   },
@@ -950,8 +950,6 @@ export const en: Messages = {
     finishTitle: 'Set a new password',
     finishIntro: 'Set a new password for {{email}}. All devices will need to sign in again.',
     password: 'New password',
-    code: 'Authenticator or backup code',
-    codeHint: 'This account uses two-step verification. Enter the 6-digit code from your authenticator app or a 16-character backup code. If you have neither, contact an administrator.',
     submit: 'Save new password',
     doneTitle: 'Password reset',
     done: 'Sign in with your new password. If you think someone else used your account, review your sign-in methods under Security in My account.',
@@ -1074,7 +1072,7 @@ export const en: Messages = {
     title: "Recover account access",
     warning:
       'This will remove all Passkeys, MFA settings, and active sessions for your account. You can sign in again with your password.',
-    requestIntro: "If you cannot complete two-step verification, request a recovery link with your email and password. The link expires in one hour.",
+    requestIntro: "If you cannot complete two-step verification, request a recovery link with your email and password. The link expires in one hour. If you reset your password by email, the link works only after 72 hours.",
     confirm: "Reset security and sign out all sessions",
     missingToken: 'Invalid recovery link.',
     fail: 'Recovery failed',

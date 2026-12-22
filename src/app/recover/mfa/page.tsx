@@ -27,15 +27,15 @@ export default function RecoverMfaPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
 
-  async function post(path: string, body: object, onDone: (message?: string) => void) {
+  async function post(path: string, body: object, onDone: (data: { message?: string; availableAt?: string }) => void) {
     if (busy) return
     setBusy(true)
     setError('')
     setSent('')
     try {
       const csrfToken = await getCsrfToken()
-      const data = await requestJson<{ message?: string }>(path, { method: 'POST', body: { ...body, csrfToken } })
-      onDone(data.message)
+      const data = await requestJson<{ message?: string; availableAt?: string }>(path, { method: 'POST', body: { ...body, csrfToken } })
+      onDone(data)
     } catch (failure) {
       setError(errorText(failure))
     } finally {
@@ -59,8 +59,8 @@ export default function RecoverMfaPage() {
             className="h-auto min-h-11 w-full whitespace-normal py-2"
             loading={busy}
             onClick={() =>
-              void post('/api/auth/mfa/recovery/confirm', { token }, (message) => {
-                toast({ title: message ?? t('recover.done') })
+              void post('/api/auth/mfa/recovery/confirm', { token }, (data) => {
+                toast({ title: data.message ?? t('recover.done') })
                 router.replace('/login')
               })
             }
@@ -79,8 +79,8 @@ export default function RecoverMfaPage() {
         className="app-form-stack"
         onSubmit={(e) => {
           e.preventDefault()
-          void post('/api/auth/mfa/recovery/request', { email: email.trim(), password }, (message) =>
-            setSent(message ?? t('mfa.recoveryRequested'))
+          void post('/api/auth/mfa/recovery/request', { email: email.trim(), password }, (data) =>
+            setSent(t(data.availableAt ? 'mfa.recoveryWaiting' : 'mfa.recoveryRequested'))
           )
         }}
       >

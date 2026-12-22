@@ -1409,9 +1409,10 @@ export async function updateUser(
         // 换邮箱后原有的验证状态不再成立；他人代设密码后，也要由本人重新验证
         sql: `UPDATE "User" SET "emailVerified"=CASE WHEN "email"=? AND ?=0 THEN "emailVerified" ELSE NULL END,
                 "name"=?, "email"=?, "avatar"=?, "status"=?, "password"=COALESCE(?, "password"),
+                "passwordFromEmail"=CASE WHEN ?=1 THEN 0 ELSE "passwordFromEmail" END,
                 "credentialVersion"="credentialVersion"+?, "updatedAt"=? WHERE "id"=?`,
         args: [next.email, data.password && actorUserId !== id ? 1 : 0, next.name, next.email, next.avatar, next.status ? 1 : 0,
-          data.password ? hashPassword(data.password) : null, revokeSessions ? 1 : 0, nowIso(), id],
+          data.password ? hashPassword(data.password) : null, data.password ? 1 : 0, revokeSessions ? 1 : 0, nowIso(), id],
       })
     }
     if (data.tenantRole) {
@@ -1504,10 +1505,10 @@ export async function changeUserPassword(userId: string, newPassword: string) {
 }
 
 /** 改密后，已登录的会话、下游刷新令牌和还没使用的重设、恢复链接都失效 */
-async function writePassword(tx: Transaction, userId: string, newPassword: string) {
+async function writePassword(tx: Transaction, userId: string, newPassword: string, fromEmail = false) {
   await tx.execute({
-    sql: `UPDATE "User" SET "password" = ?, "credentialVersion" = "credentialVersion" + 1, "updatedAt" = ? WHERE "id" = ?`,
-    args: [hashPassword(newPassword), nowIso(), userId],
+    sql: `UPDATE "User" SET "password" = ?, "passwordFromEmail" = ?, "credentialVersion" = "credentialVersion" + 1, "updatedAt" = ? WHERE "id" = ?`,
+    args: [hashPassword(newPassword), fromEmail ? 1 : 0, nowIso(), userId],
   })
   await revokeUserRefreshTokens(tx, userId)
   await dropRecoveryLinks(tx, userId)
@@ -1521,14 +1522,15 @@ async function dropRecoveryLinks(tx: Transaction, userId: string) {
 /**
  * 凭邮件里的一次性链接重设密码。链接能打开说明邮箱属于本人，因此同时记为已验证。
  * 链接的检查、作废和改密在同一事务内，期间账号状态不会变化。
- * 链接无效、账号已停用、申请后换过邮箱，或开启了两步验证但没有通过时返回 null。
+ * 两步验证保持不变；这样设置的密码不能马上用来关闭两步验证，见 mfaRecoveryWindow。
+ * 链接无效、账号已停用或申请后换过邮箱时返回 null。
  */
-export async function resetPasswordWithToken(token: string, newPassword: string, mfaPassed: boolean) {
+export async function resetPasswordWithToken(token: string, newPassword: string) {
   return withWriteTx(async (tx) => {
     const link = await readResetToken(token, tx)
-    if (!link || (link.mfaRequired && !mfaPassed)) return null
+    if (!link) return null
     // 同时作废这条链接
-    await writePassword(tx, link.userId, newPassword)
+    await writePassword(tx, link.userId, newPassword, true)
     await tx.execute({ sql: `UPDATE "User" SET "emailVerified" = COALESCE("emailVerified", ?) WHERE "id" = ?`, args: [nowIso(), link.userId] })
     return link
   })

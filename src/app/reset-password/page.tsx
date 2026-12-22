@@ -12,7 +12,7 @@ export default async function ResetPasswordPage({ searchParams }: {
   const { token, callbackUrl } = await searchParams
   if (typeof token === 'string') {
     const link = await readResetToken(token)
-    return <ResetFinish token={token} email={link?.email ?? null} mfaRequired={link?.mfaRequired ?? false} />
+    return <ResetFinish token={token} email={link?.email ?? null} />
   }
   return <ResetStart enabled={mailConfigured()} callbackUrl={typeof callbackUrl === 'string' ? callbackUrl : undefined} />
 }

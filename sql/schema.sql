@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS "User" (
     "credentialVersion" INTEGER NOT NULL DEFAULT 0,
     "managedByTenantId" TEXT,
     "platformDisabledAt" DATETIME,
+    "passwordFromEmail" BOOLEAN NOT NULL DEFAULT false,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

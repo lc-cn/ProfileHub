@@ -17,7 +17,8 @@ function recoveryLogEnabled(): boolean {
 
 /**
  * 申请重置两步验证的邮件链接。有密码的账号必须提交邮箱和密码，链接 1 小时内有效；
- * 没有密码的账号从待验证会话申请，链接要过等待期才能用，期间本人通过两步验证登录即取消。
+ * 没有密码的账号从待验证会话申请。没有密码，或密码是通过邮件重设的，链接要过等待期才能用，
+ * 期间本人通过两步验证登录即取消。
  */
 export async function POST(req: NextRequest) {
   try {
@@ -33,7 +34,6 @@ export async function POST(req: NextRequest) {
 
     const session = await auth()
     let user: Awaited<ReturnType<typeof getUserByIdGlobal>>
-    let wait = false
 
     const byPassword = typeof body.password === 'string' && body.password !== ''
     if (!byPassword && session?.mfaPending && session.user?.id) {
@@ -41,7 +41,6 @@ export async function POST(req: NextRequest) {
       if (user?.password?.trim()) {
         return NextResponse.json({ error: '请提供邮箱与密码', code: 'password_required' }, { status: 403 })
       }
-      wait = true
     } else {
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
       const password = typeof body.password === 'string' ? body.password : ''
@@ -77,7 +76,7 @@ export async function POST(req: NextRequest) {
 
     const plain = newRecoveryPlainToken()
     const tokenHash = hashRecoveryToken(plain)
-    const { from, until } = await mfaRecoveryWindow(userId, wait)
+    const { wait, from, until } = await mfaRecoveryWindow(userId)
 
     const link = `${getAppBaseUrl()}/recover/mfa?token=${encodeURIComponent(plain)}`
     if (canMail) {
@@ -99,7 +98,7 @@ export async function POST(req: NextRequest) {
     } else {
       console.info('[mfa-recovery]', user.email, link)
     }
-    if (!(await insertMfaRecoveryToken(user, tokenHash, wait))) {
+    if (!(await insertMfaRecoveryToken(user, tokenHash))) {
       return NextResponse.json({ error: '账号信息刚刚有变化，请重新申请' }, { status: 409 })
     }
     await insertSecurityAudit(userId, 'recovery_requested', null)

@@ -5,7 +5,7 @@ import { claimTotpStep, tryConsumeBackupCode, type getUserMfaRow } from '@/lib/s
 
 type MfaRow = NonNullable<Awaited<ReturnType<typeof getUserMfaRow>>>
 
-/** 校验并用掉动态码或备份码。调用前须先用 reserveMfaAttempt 占用一次机会 */
+/** 校验并用掉动态码或备份码。校验动态码前须先用 reserveTotpAttempt 占用一次机会 */
 export async function spendMfaCode(userId: string, row: MfaRow, kind: 'totp' | 'backup', code: string): Promise<boolean> {
   if (kind === 'backup') {
     const norm = normalizeBackupCodeInput(code)

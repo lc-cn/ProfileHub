@@ -331,10 +331,10 @@ export async function tryConsumeBackupCode(userId: string, codeHash: string): Pr
 }
 
 /**
- * 占用一次多因素验证机会。先计数再验证，并发请求也无法超出上限；
+ * 占用一次动态码验证机会。先计数再验证，并发请求也无法超出上限；
  * 按用户计数，不依赖可伪造的 IP 或可保留的 Cookie。返回 false 表示已锁定到当前窗口结束。
  */
-export async function reserveMfaAttempt(userId: string, nowSec: number): Promise<boolean> {
+export async function reserveTotpAttempt(userId: string, nowSec: number): Promise<boolean> {
   const r = await getDb().execute({
     sql: `INSERT INTO "RateLimitBucket" ("bucketKey","windowStart","count") VALUES (?,?,1)
           ON CONFLICT("bucketKey","windowStart") DO UPDATE SET "count" = "count" + 1 RETURNING "count"`,
@@ -394,9 +394,10 @@ export function hashRecoveryToken(plain: string): string {
   return createHash('sha256').update(plain, 'utf8').digest('hex')
 }
 
-/** 没有密码的账号无法用密码确认本人，恢复链接要等这么久才能用，让本人有时间取消 */
+/** 没有密码，或密码是通过邮件重设的，就只证明了邮箱属于本人。恢复链接要等这么久才能用，让本人有时间取消 */
 export const MFA_RECOVERY_WAIT_HOURS = 72
-const HAS_PASSWORD = `EXISTS (SELECT 1 FROM "User" u WHERE u."id" = "MfaRecoveryToken"."userId" AND TRIM(COALESCE(u."password",'')) <> '')`
+const OWN_PASSWORD = `TRIM(COALESCE("password",'')) <> '' AND "passwordFromEmail" = 0`
+const NO_WAIT = `EXISTS (SELECT 1 FROM "User" WHERE "id" = "MfaRecoveryToken"."userId" AND ${OWN_PASSWORD})`
 
 const UNUSED_RECOVERY = `"userId" = ? AND "usedAt" IS NULL AND datetime("expiresAt") >= datetime('now')`
 
@@ -404,13 +405,14 @@ const UNUSED_RECOVERY = `"userId" = ? AND "usedAt" IS NULL AND datetime("expires
  * 现在申请的恢复链接何时可用。`wait` 为真时要过等待期，此后 48 小时内有效；
  * 已有还没使用的申请时沿用原来的计时。
  */
-export async function mfaRecoveryWindow(userId: string, wait: boolean, db: Pick<Transaction, 'execute'> = getDb()) {
+export async function mfaRecoveryWindow(userId: string, db: Pick<Transaction, 'execute'> = getDb()) {
+  const wait = !(await db.execute({ sql: `SELECT 1 FROM "User" WHERE "id" = ? AND ${OWN_PASSWORD}`, args: [userId] })).rows.length
   const pending = wait ? (await db.execute({
     sql: `SELECT "createdAt" FROM "MfaRecoveryToken" WHERE ${UNUSED_RECOVERY} ORDER BY "createdAt" LIMIT 1`, args: [userId],
   })).rows[0] : undefined
   const created = pending ? new Date(String(pending.createdAt)) : new Date()
   const from = wait ? new Date(created.getTime() + MFA_RECOVERY_WAIT_HOURS * 3600_000) : created
-  return { created, from, until: new Date(from.getTime() + (wait ? 48 : 1) * 3600_000) }
+  return { wait, created, from, until: new Date(from.getTime() + (wait ? 48 : 1) * 3600_000) }
 }
 
 /**
@@ -419,8 +421,7 @@ export async function mfaRecoveryWindow(userId: string, wait: boolean, db: Pick<
  */
 export async function insertMfaRecoveryToken(
   user: { id: string; email: string; password: string | null },
-  tokenHash: string,
-  wait: boolean
+  tokenHash: string
 ): Promise<boolean> {
   const userId = user.id
   return withWriteTx(async (tx) => {
@@ -430,7 +431,7 @@ export async function insertMfaRecoveryToken(
     })
     if (!same.rows.length) return false
     // 发邮件期间本人可能已取消原来的申请，因此重新计算
-    const { created, until } = await mfaRecoveryWindow(userId, wait, tx)
+    const { created, until } = await mfaRecoveryWindow(userId, tx)
     await tx.execute({ sql: `DELETE FROM "MfaRecoveryToken" WHERE "userId" = ?`, args: [userId] })
     await tx.execute({
       sql: `INSERT INTO "MfaRecoveryToken" ("id","userId","tokenHash","expiresAt","createdAt") VALUES (?,?,?,?,?)`,
@@ -443,7 +444,7 @@ export async function insertMfaRecoveryToken(
 /** 还没使用的恢复申请何时可用；没有则返回 null */
 export async function pendingMfaRecovery(userId: string): Promise<{ availableAt: string } | null> {
   const row = (await getDb().execute({
-    sql: `SELECT "createdAt", ${HAS_PASSWORD} AS "immediate" FROM "MfaRecoveryToken" WHERE ${UNUSED_RECOVERY} LIMIT 1`, args: [userId],
+    sql: `SELECT "createdAt", ${NO_WAIT} AS "immediate" FROM "MfaRecoveryToken" WHERE ${UNUSED_RECOVERY} LIMIT 1`, args: [userId],
   })).rows[0]
   if (!row) return null
   const wait = boolFromSql(row.immediate) ? 0 : MFA_RECOVERY_WAIT_HOURS
@@ -461,7 +462,7 @@ export async function consumeMfaRecoveryToken(tokenHash: string): Promise<{ user
   const usable = `"tokenHash" = ? AND "usedAt" IS NULL AND datetime("expiresAt") >= datetime('now')`
   const used = await db.execute({
     sql: `UPDATE "MfaRecoveryToken" SET "usedAt" = datetime('now') WHERE ${usable}
-            AND (${HAS_PASSWORD} OR datetime("createdAt") <= datetime('now', '-${MFA_RECOVERY_WAIT_HOURS} hours'))
+            AND (${NO_WAIT} OR datetime("createdAt") <= datetime('now', '-${MFA_RECOVERY_WAIT_HOURS} hours'))
           RETURNING "userId"`,
     args: [tokenHash],
   })
