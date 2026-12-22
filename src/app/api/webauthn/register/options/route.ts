@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { generateRegistrationOptions } from '@simplewebauthn/server'
 import { verifyAuthCsrf } from '@/lib/auth-csrf'
 import { requireBusinessSession } from '@/lib/console-auth'
+import { confirmIdentity } from '@/lib/identity-check'
 import { insertWebAuthnChallenge, pruneExpiredWebAuthnChallenges } from '@/lib/security-data-access'
 import { resolveTotpIssuer } from '@/lib/mfa-totp'
 import { getWebAuthnRpId } from '@/lib/webauthn-rp'
@@ -17,6 +18,7 @@ export async function POST(req: NextRequest) {
       canLogin?: unknown
       canMfa?: unknown
       label?: unknown
+      password?: unknown
     }
     const csrf = typeof body.csrfToken === 'string' ? body.csrfToken : ''
     if (!verifyAuthCsrf(req.headers.get('cookie'), csrf)) {
@@ -28,6 +30,8 @@ export async function POST(req: NextRequest) {
     if (!canLogin && !canMfa) {
       return NextResponse.json({ error: '请至少选择一种用途（登录 / MFA）' }, { status: 400 })
     }
+    const denied = await confirmIdentity(req, gate.session, body.password)
+    if (denied) return denied
     const label = typeof body.label === 'string' ? body.label.trim().slice(0, 80) : ''
 
     const rpName = await resolveTotpIssuer()

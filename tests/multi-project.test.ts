@@ -21,6 +21,7 @@ Object.assign(process.env, {
   NEXTAUTH_URL: issuer, OAUTH_ISSUER_URL: issuer,
   NEXTAUTH_SECRET: 'test-secret-32-characters-minimum-for-oauth',
   SECRETS_ENCRYPTION_KEY: 'a'.repeat(64), RATE_LIMIT_PEPPER: 'b'.repeat(64),
+  ALLOW_SELF_SERVICE_TENANT_CREATE: 'true',
 })
 delete process.env.OAUTH_RSA_PRIVATE_KEY_B64
 delete process.env.ENFORCE_RBAC_ON_WRITE
@@ -418,6 +419,7 @@ test('deployment upgrades old, partly migrated and empty databases, and can be r
   const { deployDatabase } = await import('../scripts/deploy-db.mjs')
   const schema = await readFile(new URL('../sql/schema.sql', import.meta.url), 'utf8')
   const before010 = schema.replace(/^ +"(accessPolicy|previousClientSecret\w+|platformLockedAt|managedByTenantId|authTime)".*\n/gm, '')
+    .replace(/CREATE TABLE IF NOT EXISTS "EmailToken"[\s\S]*?\n\);|CREATE INDEX IF NOT EXISTS "EmailToken_.*/g, '')
   const columns = async (client: Client) => (await client.execute(`SELECT t.name AS t, c.name AS c FROM sqlite_master t, pragma_table_info(t.name) c
     WHERE t.type = 'table' AND t.name NOT IN ('SchemaMigration','sqlite_sequence') ORDER BY 1, 2`)).rows.map((r) => `${r.t}.${r.c}`)
   const count = async (client: Client, table: string) => Number((await client.execute(`SELECT COUNT(*) AS n FROM "${table}"`)).rows[0].n)
@@ -438,7 +440,7 @@ test('deployment upgrades old, partly migrated and empty databases, and can be r
     assert.equal((await old.execute('SELECT "accessPolicy" FROM "OAuth2Client"')).rows[0].accessPolicy, 'anyone')
     assert.deepEqual([await count(old, 'Permission'), await count(old, 'RolePermission'), await count(old, 'UserRole')], [22, 22, 1])
     await deployDatabase(old, () => {})
-    assert.deepEqual([await count(old, 'SchemaMigration'), await count(old, 'Application'), await count(old, 'Permission')], [2, 2, 22])
+    assert.deepEqual([await count(old, 'SchemaMigration'), await count(old, 'Application'), await count(old, 'Permission')], [3, 2, 22])
   })
   await withDb('empty', async (empty) => {
     await deployDatabase(empty, () => {})

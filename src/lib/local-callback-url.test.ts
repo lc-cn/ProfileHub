@@ -10,7 +10,7 @@ test('localCallbackUrl keeps same-origin targets including query and hash', () =
 })
 
 test('localCallbackUrl falls back to the home page for anything else', () => {
-  for (const raw of [null, '', 'https://other.example.com/', '//other.example.com', 'mailto:a@example.com', 'http://[']) {
+  for (const raw of [null, '', 'https://other.example.com/', '//other.example.com', '/.//other.example.com', `${origin}//other.example.com`, 'mailto:a@example.com', 'http://[']) {
     assert.equal(localCallbackUrl(raw, origin), '/')
   }
 })

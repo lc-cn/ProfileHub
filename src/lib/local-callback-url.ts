@@ -3,7 +3,9 @@ export function localCallbackUrl(raw: string | null, origin: string): string {
   if (!raw) return '/'
   try {
     const url = new URL(raw, origin)
-    return url.origin === origin ? `${url.pathname}${url.search}${url.hash}` : '/'
+    const path = `${url.pathname}${url.search}${url.hash}`
+    // 以 // 开头的路径会被浏览器当成其他站点
+    return url.origin === origin && !path.startsWith('//') ? path : '/'
   } catch {
     return '/'
   }

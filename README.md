@@ -10,7 +10,7 @@ ProfileHub 是可自行部署的身份与权限管理平台。你可以集中维
 
 | 能力 | 当前实现 |
 | --- | --- |
-| 账号与安全 | 邮箱密码登录、Passkey、TOTP 多因素认证及恢复流程 |
+| 账号与安全 | 邮箱注册与验证、GitHub 登录、邮箱密码、Passkey、TOTP 多因素认证及恢复流程 |
 | 组织管理 | 多租户、成员邀请、owner/admin/member 治理角色、所有者移交、租户暂停与归档 |
 | 业务权限 | 按应用和功能维护权限，给用户分配角色，检查租户内资源访问权限 |
 | 应用接入 | 管理 OAuth 客户端、精确回调白名单、允许的 scope 和授权类型 |
@@ -52,6 +52,21 @@ RATE_LIMIT_PEPPER=replace-with-another-64-hex-characters
 ```
 
 `NEXTAUTH_SECRET` 使用独立的强随机值；后两个变量各使用 32 字节随机数据的十六进制表示。不要使用同一个值，也不要提交环境文件。
+
+### 注册与登录方式
+
+以下变量都是可选的。没有配置时对应入口自动隐藏，其他登录方式不受影响：
+
+| 变量 | 作用 |
+| --- | --- |
+| `SMTP_HOST`、`SMTP_PORT`、`SMTP_SECURE`、`SMTP_USER`、`SMTP_PASS`、`SMTP_FROM` | 发送注册、邮箱验证和两步验证恢复邮件。`SMTP_HOST` 与 `SMTP_FROM` 必填；端口用 `587`（默认）或 `465`，Vercel 不允许连接 `25`。连接必须支持 TLS |
+| `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET` | GitHub 登录。在 GitHub 新建 OAuth App，回调地址填 `<NEXTAUTH_URL>/api/auth/github/callback` |
+| `REGISTRATION_OPEN` | 设为 `false` 关闭自助注册，包括 GitHub 首次登录建账号；已有账号照常登录。默认开放 |
+| `ALLOW_SELF_SERVICE_TENANT_CREATE` | 设为 `true` 允许任何人新建组织，设为 `false` 全部禁止。默认只有平台管理员可以 |
+
+自助注册的账号不属于任何组织，也没有控制台权限，但可以登录准入策略为“任何人”（`anyone`，默认值）的应用。只对组织成员开放的应用请改为 `tenant_members`。
+
+GitHub 邮箱与已有账号相同时不会自动合并，需要先用原来的方式登录，再到“我的账号”的“安全”中绑定。
 
 为 OIDC 生成 RSA 签名密钥，再初始化**空的开发数据库**：
 

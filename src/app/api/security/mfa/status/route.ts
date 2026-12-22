@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server'
 import { getUserByIdGlobal } from '@/lib/data-access'
 import { requireBusinessSession } from '@/lib/console-auth'
-import { getUserMfaRow, listWebAuthnCredentials } from '@/lib/security-data-access'
+import { githubConfigured } from '@/lib/github-login'
+import { signedInRecently } from '@/lib/identity-check'
+import { getUserMfaRow, hasGithubLinked, listWebAuthnCredentials } from '@/lib/security-data-access'
 
 export async function GET() {
   try {
@@ -11,9 +13,13 @@ export async function GET() {
     const user = await getUserByIdGlobal(gate.userId)
     const mfa = await getUserMfaRow(gate.userId)
     const passkeys = await listWebAuthnCredentials(gate.userId)
+    const githubLinked = await hasGithubLinked(gate.userId)
 
     return NextResponse.json({
       hasPassword: !!(user?.password && user.password.trim()),
+      recentSignIn: signedInRecently(gate.session),
+      githubEnabled: githubConfigured(),
+      githubLinked,
       mfaEnabled: !!(mfa?.mfaEnabled ?? false),
       hasTotp: !!(mfa?.totpSecretEnc ?? false),
       hasMfaPasskey: passkeys.some((p) => p.canMfa),

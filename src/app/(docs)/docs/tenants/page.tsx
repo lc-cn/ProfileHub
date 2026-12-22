@@ -61,7 +61,7 @@ export default function DocsTenantsPage() {
             已加入租户的用户若需再建新组织，可走 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">/organizations/new</code>（顶栏租户菜单内「新建组织」），无需先清空当前租户。
           </li>
           <li>
-            环境变量 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">ALLOW_SELF_SERVICE_TENANT_CREATE</code> 为关闭值时，自助创建入口隐藏，组织创建需由运维或其它流程接入。
+            环境变量 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">ALLOW_SELF_SERVICE_TENANT_CREATE</code> 默认只允许平台管理员新建组织；设为 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem]">true</code> 才对所有人开放，设为关闭值则全部禁止。
           </li>
         </ul>
       </section>

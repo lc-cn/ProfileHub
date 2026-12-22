@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { getCsrfToken } from 'next-auth/react'
 import { startRegistration } from '@simplewebauthn/browser'
 import type { PublicKeyCredentialCreationOptionsJSON, RegistrationResponseJSON } from '@simplewebauthn/types'
@@ -8,7 +9,7 @@ import { ChevronDown, KeyRound, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-
 import QRCode from 'qrcode'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { CopyButton } from '@/components/common/copy-button'
-import { Field, PasswordInput } from '@/components/common/field'
+import { Field } from '@/components/common/field'
 import { FormAlert } from '@/components/common/form-dialog'
 import { ListSkeleton, LoadFailed } from '@/components/common/states'
 import {
@@ -20,6 +21,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { GithubButton } from '@/components/oauth/github-button'
+import { IdentityCard } from '@/components/profile/identity-notice'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -37,6 +40,9 @@ type Passkey = { id: string; label: string | null; canLogin: boolean; canMfa: bo
 
 type SecurityStatus = {
   hasPassword: boolean
+  recentSignIn: boolean
+  githubEnabled: boolean
+  githubLinked: boolean
   mfaEnabled: boolean
   hasTotp: boolean
   hasMfaPasskey: boolean
@@ -69,11 +75,12 @@ function useAction() {
   return { busy, error, setError, run, errorText }
 }
 
-export function ProfileSecurityCard({ hasPassword }: { hasPassword: boolean }) {
+export function ProfileSecurityCard() {
   const { t } = useI18n()
   const { data: status, failed, reload } = useResource<SecurityStatus>('/api/security/mfa/status')
   const [backupCodes, setBackupCodes] = useState<string[]>([])
   const [codesOpen, setCodesOpen] = useState(false)
+  const [password, setPassword] = useState('')
   const mfaEnabled = status?.mfaEnabled
 
   useEffect(() => {
@@ -83,6 +90,8 @@ export function ProfileSecurityCard({ hasPassword }: { hasPassword: boolean }) {
   if (failed) return <Card><CardContent><LoadFailed onRetry={reload} /></CardContent></Card>
   if (!status) return <Card><CardContent className="pt-5"><ListSkeleton rows={4} /></CardContent></Card>
 
+  const confirmed = status.hasPassword ? password !== '' : status.recentSignIn
+
   function showCodes(codes: string[] | undefined) {
     if (!codes?.length) return
     setBackupCodes(codes)
@@ -91,8 +100,12 @@ export function ProfileSecurityCard({ hasPassword }: { hasPassword: boolean }) {
 
   return (
     <div className="space-y-6">
-      <MfaCard status={status} hasPassword={hasPassword} onChanged={reload} onCodes={showCodes} />
-      <PasskeysCard passkeys={status.passkeys} hasPassword={hasPassword} onChanged={reload} />
+      <IdentityCard hasPassword={status.hasPassword} recentSignIn={status.recentSignIn} password={password} onPassword={setPassword} />
+      <MfaCard status={status} password={password} confirmed={confirmed} onChanged={reload} onCodes={showCodes} />
+      <PasskeysCard passkeys={status.passkeys} password={password} confirmed={confirmed} onChanged={reload} />
+      {status.githubEnabled || status.githubLinked ? (
+        <GithubCard status={status} password={password} confirmed={confirmed} onChanged={reload} />
+      ) : null}
 
       {/* 备份码只显示一次，不能被误触关闭 */}
       <AlertDialog open={codesOpen}>
@@ -114,16 +127,16 @@ export function ProfileSecurityCard({ hasPassword }: { hasPassword: boolean }) {
   )
 }
 
-function MfaCard({ status, hasPassword, onChanged, onCodes }: {
+type IdentityProps = { password: string; confirmed: boolean }
+
+function MfaCard({ status, password, confirmed, onChanged, onCodes }: IdentityProps & {
   status: SecurityStatus
-  hasPassword: boolean
   onChanged: () => void
   onCodes: (codes: string[] | undefined) => void
 }) {
   const { t } = useI18n()
   const { toast } = useToast()
   const { busy, error, run } = useAction()
-  const [password, setPassword] = useState('')
   const [setup, setSetup] = useState<{ challengeId: string; otpauthUrl: string; qr: string } | null>(null)
   const [code, setCode] = useState('')
   const [disabling, setDisabling] = useState(false)
@@ -134,7 +147,6 @@ function MfaCard({ status, hasPassword, onChanged, onCodes }: {
     toast({ title: t('ui.mfaEnabled') })
     setSetup(null)
     setCode('')
-    setPassword('')
     onCodes(codes)
     onChanged()
   }
@@ -162,14 +174,11 @@ function MfaCard({ status, hasPassword, onChanged, onCodes }: {
   const rotate = () =>
     run('rotate', async () => {
       const data = await send<{ backupCodes?: string[] }>('POST', '/api/security/mfa/backup/rotate', { password })
-      setPassword('')
       onCodes(data.backupCodes)
     })
 
   let body: ReactNode
-  if (!hasPassword) {
-    body = <p className="text-sm text-muted-foreground">{t('profile.mfaNeedPassword')}</p>
-  } else if (setup) {
+  if (setup) {
     body = (
       <form className="app-form-stack" onSubmit={(e) => { e.preventDefault(); void confirm() }}>
         <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
@@ -206,7 +215,7 @@ function MfaCard({ status, hasPassword, onChanged, onCodes }: {
           </div>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row">
-          <Button type="submit" loading={busy === 'confirm'} disabled={code.length < 6}>{t('profile.totpConfirm')}</Button>
+          <Button type="submit" loading={busy === 'confirm'} disabled={code.length < 6 || !confirmed}>{t('profile.totpConfirm')}</Button>
           <Button type="button" variant="ghost" disabled={busy !== null} onClick={() => setSetup(null)}>{t('common.cancel')}</Button>
         </div>
       </form>
@@ -214,20 +223,17 @@ function MfaCard({ status, hasPassword, onChanged, onCodes }: {
   } else {
     body = (
       <form className="app-form-stack" onSubmit={(e) => { e.preventDefault(); void (status.mfaEnabled ? rotate() : prepare()) }}>
-        <Field label={t('profile.currentPassword')} hint={t('ui.passwordNeededForChange')} className="max-w-md">
-          {(control) => <PasswordInput {...control} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />}
-        </Field>
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
           {status.mfaEnabled ? (
             <>
-              <Button type="submit" variant="outline" loading={busy === 'rotate'} disabled={!password || busy !== null}>{t('profile.mfaBackupRotate')}</Button>
-              <Button type="button" variant="destructive" disabled={!password || busy !== null} onClick={() => setDisabling(true)}>{t('profile.mfaDisable')}</Button>
+              <Button type="submit" variant="outline" loading={busy === 'rotate'} disabled={!confirmed || busy !== null}>{t('profile.mfaBackupRotate')}</Button>
+              <Button type="button" variant="destructive" disabled={!confirmed || busy !== null} onClick={() => setDisabling(true)}>{t('profile.mfaDisable')}</Button>
             </>
           ) : (
             <>
-              <Button type="submit" loading={busy === 'prepare'} disabled={!password || busy !== null}>{t('profile.mfaEnableTotp')}</Button>
+              <Button type="submit" loading={busy === 'prepare'} disabled={!confirmed || busy !== null}>{t('profile.mfaEnableTotp')}</Button>
               {status.passkeys.some((p) => p.canMfa) ? (
-                <Button type="button" variant="outline" loading={busy === 'passkey'} disabled={!password || busy !== null} onClick={() => void enablePasskey()}>
+                <Button type="button" variant="outline" loading={busy === 'passkey'} disabled={!confirmed || busy !== null} onClick={() => void enablePasskey()}>
                   {t('profile.mfaEnablePasskey')}
                 </Button>
               ) : null}
@@ -259,7 +265,6 @@ function MfaCard({ status, hasPassword, onChanged, onCodes }: {
         onClose={() => setDisabling(false)}
         onConfirm={async () => {
           await send('POST', '/api/security/mfa/disable', { password })
-          setPassword('')
           toast({ title: t('ui.mfaDisabled') })
           onChanged()
         }}
@@ -268,7 +273,7 @@ function MfaCard({ status, hasPassword, onChanged, onCodes }: {
   )
 }
 
-function PasskeysCard({ passkeys, hasPassword, onChanged }: { passkeys: Passkey[]; hasPassword: boolean; onChanged: () => void }) {
+function PasskeysCard({ passkeys, password, confirmed, onChanged }: IdentityProps & { passkeys: Passkey[]; onChanged: () => void }) {
   const { t, locale } = useI18n()
   const { toast } = useToast()
   const { busy, error, setError, run, errorText } = useAction()
@@ -290,7 +295,7 @@ function PasskeysCard({ passkeys, hasPassword, onChanged }: { passkeys: Passkey[
         const { options, challengeId } = await send<{ options: PublicKeyCredentialCreationOptionsJSON; challengeId: string }>(
           'POST',
           '/api/webauthn/register/options',
-          { canLogin, canMfa, label }
+          { canLogin, canMfa, label, password }
         )
         const credential = (await startRegistration({ optionsJSON: options })) as RegistrationResponseJSON
         await send('POST', '/api/webauthn/register/verify', { challengeId, credential })
@@ -320,7 +325,7 @@ function PasskeysCard({ passkeys, hasPassword, onChanged }: { passkeys: Passkey[
                     {[passkey.canLogin && t('profile.canLogin'), passkey.canMfa && t('profile.canMfa')].filter(Boolean).join(locale === 'zh' ? '，' : ', ')}
                   </p>
                 </div>
-                <Button type="button" variant="ghost" size="icon" className="text-danger" aria-label={`${t('common.delete')} ${nameOf(passkey)}`} onClick={() => setDeleting(passkey)}>
+                <Button type="button" variant="ghost" size="icon" className="text-danger" aria-label={`${t('common.delete')} ${nameOf(passkey)}`} disabled={!confirmed} onClick={() => setDeleting(passkey)}>
                   <Trash2 className="size-4" aria-hidden />
                 </Button>
               </li>
@@ -328,36 +333,72 @@ function PasskeysCard({ passkeys, hasPassword, onChanged }: { passkeys: Passkey[
           </ul>
         ) : null}
 
-        {hasPassword ? (
-          <form onSubmit={register} className="app-form-stack">
-            <FormAlert>{error}</FormAlert>
-            <Field label={t('profile.passkeyLabel')} className="max-w-md">
-              {(control) => <Input {...control} value={label} onChange={(e) => setLabel(e.target.value)} />}
-            </Field>
-            <fieldset className="space-y-1">
-              <legend className="mb-1 text-sm font-medium">{t('ui.passkeyFor')}</legend>
-              <div className="flex min-h-9 items-center gap-2.5">
-                <Checkbox id="pk-login" checked={canLogin} onCheckedChange={(c) => setCanLogin(c === true)} />
-                <Label htmlFor="pk-login" className="font-normal">{t('profile.canLogin')}</Label>
-              </div>
-              <div className="flex min-h-9 items-center gap-2.5">
-                <Checkbox id="pk-mfa" checked={canMfa} onCheckedChange={(c) => setCanMfa(c === true)} />
-                <Label htmlFor="pk-mfa" className="font-normal">{t('profile.canMfa')}</Label>
-              </div>
-            </fieldset>
-            <Button type="submit" variant="outline" className="sm:self-start" loading={busy === 'register'}>{t('profile.passkeySave')}</Button>
-          </form>
-        ) : (
-          <p className="text-sm text-muted-foreground">{t('ui.passkeyNeedPassword')}</p>
-        )}
+        <form onSubmit={register} className="app-form-stack">
+          <FormAlert>{error}</FormAlert>
+          <Field label={t('profile.passkeyLabel')} className="max-w-md">
+            {(control) => <Input {...control} value={label} onChange={(e) => setLabel(e.target.value)} />}
+          </Field>
+          <fieldset className="space-y-1">
+            <legend className="mb-1 text-sm font-medium">{t('ui.passkeyFor')}</legend>
+            <div className="flex min-h-9 items-center gap-2.5">
+              <Checkbox id="pk-login" checked={canLogin} onCheckedChange={(c) => setCanLogin(c === true)} />
+              <Label htmlFor="pk-login" className="font-normal">{t('profile.canLogin')}</Label>
+            </div>
+            <div className="flex min-h-9 items-center gap-2.5">
+              <Checkbox id="pk-mfa" checked={canMfa} onCheckedChange={(c) => setCanMfa(c === true)} />
+              <Label htmlFor="pk-mfa" className="font-normal">{t('profile.canMfa')}</Label>
+            </div>
+          </fieldset>
+          <Button type="submit" variant="outline" className="sm:self-start" loading={busy === 'register'} disabled={!confirmed}>{t('profile.passkeySave')}</Button>
+        </form>
       </CardContent>
       <ConfirmDialog
         confirmation={deleting && { title: t('ui.deletePasskey'), description: t('ui.deletePasskeyConfirm', { name: nameOf(deleting) }), action: t('ui.deletePasskey') }}
         onClose={() => setDeleting(null)}
         onConfirm={async () => {
           if (!deleting) return
-          await send('DELETE', `/api/webauthn/credentials/${deleting.id}`)
+          await send('DELETE', `/api/webauthn/credentials/${deleting.id}`, { password })
           toast({ title: t('ui.passkeyDeleted') })
+          onChanged()
+        }}
+      />
+    </Card>
+  )
+}
+
+function GithubCard({ status, password, confirmed, onChanged }: IdentityProps & { status: SecurityStatus; onChanged: () => void }) {
+  const { t } = useI18n()
+  const { toast } = useToast()
+  // 从 GitHub 返回时，结果带在地址里
+  const result = useSearchParams().get('github')
+  const [error, setError] = useState(result && result !== 'linked' ? t(`githubErrors.${result}`) : '')
+  const [unlinking, setUnlinking] = useState(false)
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex flex-wrap items-center gap-2">
+          <CardTitle>{t('identity.github')}</CardTitle>
+          <Badge variant={status.githubLinked ? 'success' : 'outline'}>
+            {t(status.githubLinked ? 'identity.linkedState' : 'identity.unlinkedState')}
+          </Badge>
+        </div>
+        <CardDescription>{t('identity.githubDesc')}</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <FormAlert>{error}</FormAlert>
+        {status.githubLinked ? (
+          <Button type="button" variant="destructive" disabled={!confirmed} onClick={() => setUnlinking(true)}>{t('identity.unlink')}</Button>
+        ) : (
+          <GithubButton label={t('identity.link')} request={{ intent: 'link', password }} disabled={!confirmed} onError={setError} />
+        )}
+      </CardContent>
+      <ConfirmDialog
+        confirmation={unlinking ? { title: t('identity.unlink'), description: t('identity.unlinkConfirm'), action: t('identity.unlink'), busyAction: t('identity.unlinking') } : null}
+        onClose={() => setUnlinking(false)}
+        onConfirm={async () => {
+          await send('DELETE', '/api/security/github', { password })
+          toast({ title: t('identity.unlinked') })
           onChanged()
         }}
       />

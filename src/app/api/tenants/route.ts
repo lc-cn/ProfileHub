@@ -12,7 +12,7 @@ export async function GET() {
     const tenants = await listTenantsForUser(uid)
     return NextResponse.json({
       tenants,
-      allowSelfServiceCreate: allowSelfServiceTenantCreate(),
+      allowSelfServiceCreate: allowSelfServiceTenantCreate(!!session?.isPlatformAdmin),
     })
   } catch (e) {
     console.error(e)
@@ -22,12 +22,12 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    if (!allowSelfServiceTenantCreate()) {
-      return NextResponse.json({ error: '当前部署未开放自助创建租户' }, { status: 403 })
-    }
     const session = await auth()
     const uid = requireUserId(session)
     if (uid instanceof Response) return uid
+    if (!allowSelfServiceTenantCreate(!!session?.isPlatformAdmin)) {
+      return NextResponse.json({ error: '只有平台管理员可以新建组织' }, { status: 403 })
+    }
     const body = (await request.json()) as { name?: unknown; slug?: unknown }
     const name = typeof body.name === 'string' ? body.name.trim() : ''
     if (!name) return NextResponse.json({ error: '租户名称不能为空' }, { status: 400 })
