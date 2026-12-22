@@ -11,7 +11,7 @@
 | **平台管理员** | 无 `currentTenantId` 时可调用 **`/api/platform/*`**（租户列表、租户生命周期 **PATCH** 等，见下表）；进入租户后的业务 API **无豁免**，须具备 `UserTenant` + 对应 permission |
 | **旁路开关** | 环境变量 `ENFORCE_RBAC_ON_WRITE`：为 `0` / `false` / `no` / `off` 时 **跳过** 第二波 RBAC（仅运维排障；默认开启） |
 
-**数据源**：治理角色以数据库 `UserTenant` 为准；RBAC 服务端校验以数据库联结查询为准（见 `userHasPermission`）。**会话快照**：`session.tenantPermissionCodes` 在登录与 `update({ currentTenantId })` 切换租户时由 `listTenantPermissionCodesForUser` 重新解析（Issue #10），仅供前端侧栏 / 入口可见性等读路径预判使用，**不替代** API 端的 `guardTenantRbac` 强校验。
+**数据源**：治理角色以数据库 `UserTenant` 为准；RBAC 服务端校验以数据库联结查询为准（见 `userHasPermission`）。**会话权限实时更新**：每次读取会话时，`src/auth.ts` 都从数据库重新取得当前组织的成员身份、`tenantRole` 和 `tenantPermissionCodes`；不再是成员时三者一起清空。页面守卫和侧栏使用会话中的值，API 仍由 `guardTenantRbac` 单独校验。
 
 ## 平台跨租户 API（`requirePlatformAdmin`）
 

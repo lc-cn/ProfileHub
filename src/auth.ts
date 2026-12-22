@@ -16,6 +16,7 @@ import {
   applyTenantSwitch,
   readTenantPermissionCodesFromToken,
   type TenantClaimsState,
+  type TenantMembershipResolver,
 } from '@/lib/auth-token-mutations'
 import { clientIpFromHeaders } from '@/lib/client-ip'
 import { failureLimitExceeded, passwordFailureLimits, recordFailure } from '@/lib/failure-limit'
@@ -27,6 +28,15 @@ import { getSessionAccountState, getUserCredentialVersion, getUserMfaRow } from 
 /** 错误码会传到登录页，用于区分“尝试过多”和“密码错误” */
 class TooManyAttempts extends CredentialsSignin {
   code = 'too_many_attempts'
+}
+
+/** 某人当前在某组织的身份和权限；不是成员时为 null */
+const resolveMembership: TenantMembershipResolver = async (userId, tenantId) => {
+  const [membership, tenantPermissionCodes] = await Promise.all([
+    getUserTenantMembership(userId, tenantId),
+    listTenantPermissionCodesForUser(userId, tenantId),
+  ])
+  return membership && { tenantRole: membership.tenantRole, tenantPermissionCodes }
 }
 
 const providers: NextAuthConfig['providers'] = [
@@ -129,8 +139,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         }
       }
       if (token.sub && !user?.id) {
-        // 每次读取会话都以数据库为准：账号被删除、停用、改密后旧会话立即失效，平台管理员身份实时生效
-        const account = await getSessionAccountState(String(token.sub))
+        // 每次读取会话都以数据库为准：账号被删除、停用、改密后旧会话立即失效；
+        // 平台管理员身份、组织成员身份和权限实时生效，页面据此决定能否取数据，不能沿用登录时的快照
+        const userId = String(token.sub)
+        const tid = typeof token.currentTenantId === 'string' ? token.currentTenantId : null
+        const [account, membership] = await Promise.all([
+          getSessionAccountState(userId),
+          tid ? resolveMembership(userId, tid) : null,
+        ])
         if (!account?.active) return null
         if (token.credentialVersion === undefined) {
           token.credentialVersion = account.credentialVersion
@@ -138,19 +154,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           return null
         }
         token.isPlatformAdmin = account.isPlatformAdmin
-        // 兼容升级前签发的 JWT：旧 token 没有 `tenantPermissionCodes` 字段，此处按需懒填一次，
-        // 避免老会话进入控制台后侧栏与守卫认为「无权限」（与 #11 配合）。
-        const tid = typeof token.currentTenantId === 'string' ? token.currentTenantId : null
-        if (tid) {
-          if (!Array.isArray(token.tenantPermissionCodes)) {
-            token.tenantPermissionCodes = await listTenantPermissionCodesForUser(
-              String(token.sub),
-              tid
-            )
-          }
-        } else if (token.tenantPermissionCodes !== null) {
-          token.tenantPermissionCodes = null
-        }
+        token.currentTenantId = membership ? tid : null
+        token.tenantRole = membership?.tenantRole ?? null
+        token.tenantPermissionCodes = membership?.tenantPermissionCodes ?? null
       }
       if (trigger === 'update' && session && typeof session === 'object') {
         const s = session as { currentTenantId?: string | null }
@@ -179,12 +185,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           const next = await applyTenantSwitch(
             before,
             { userId, rawTenantId: s.currentTenantId },
-            async (uid, tid) => {
-              const m = await getUserTenantMembership(uid, tid)
-              if (!m) return null
-              const codes = await listTenantPermissionCodesForUser(uid, tid)
-              return { tenantRole: m.tenantRole, tenantPermissionCodes: codes }
-            }
+            resolveMembership
           )
           token.currentTenantId = next.currentTenantId
           token.tenantRole = next.tenantRole

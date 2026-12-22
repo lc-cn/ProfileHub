@@ -241,6 +241,40 @@ test('real Auth.js confirmation clears the session cookie and preserves the sign
   assert.ok(signedOut.headers.getSetCookie().some(c => c.startsWith(`${sessionName}=`) && c.includes('Max-Age=0')))
 })
 
+test('a signed-in session always carries the current membership and permissions', async () => {
+  const { handlers } = await import('../src/auth.ts')
+  const { encode } = await import('next-auth/jwt')
+  const name = '__Secure-authjs.session-token'
+  await db.executeMultiple(`INSERT INTO "User" (id,name,email) VALUES ('staff','Staff','staff@example.test');
+    INSERT INTO "UserTenant" ("userId","tenantId","tenantRole") VALUES ('staff','tenant_default','admin');
+    INSERT INTO "Application" (id,name,code,"tenantId") VALUES ('console','Console','rbac-admin','tenant_default');
+    INSERT INTO "Feature" (id,name,code,"applicationId") VALUES ('members','Members','members','console');
+    INSERT INTO "Permission" (id,name,code,"featureId") VALUES ('user-read','Read','user:read','members');
+    INSERT INTO "Role" (id,name,code,"tenantId","applicationId") VALUES ('viewer','Viewer','viewer','tenant_default','console');
+    INSERT INTO "RolePermission" ("roleId","permissionId") VALUES ('viewer','user-read');
+    INSERT INTO "UserRole" ("userId","roleId") VALUES ('staff','viewer');`)
+  // 始终使用登录时签发的同一个令牌，其中的权限不再更新
+  const cookie = `${name}=${await encode({ secret: process.env.NEXTAUTH_SECRET!, salt: name, maxAge: 3600,
+    token: { sub: 'staff', currentTenantId: 'tenant_default', tenantRole: 'admin', tenantPermissionCodes: ['user:read', 'role:read'], credentialVersion: 0 } })}`
+  const read = async () => {
+    const body = await (await handlers.GET(new NextRequest(`${issuer}/api/auth/session`, { headers: { cookie } }))).json()
+    return [body.currentTenantId, body.tenantRole, body.tenantPermissionCodes]
+  }
+  assert.deepEqual(await read(), ['tenant_default', 'admin', ['user:read']])
+  const expiresAt = (offset: number) => db.execute({ sql: `UPDATE "UserRole" SET "expiresAt" = ? WHERE "userId" = 'staff'`, args: [new Date(Date.now() + offset).toISOString()] })
+  await expiresAt(60_000)
+  assert.deepEqual((await read())[2], ['user:read'])
+  await expiresAt(-1)
+  assert.deepEqual(await read(), ['tenant_default', 'admin', []], '角色到期')
+  await db.execute(`DELETE FROM "UserRole" WHERE "userId" = 'staff'`)
+  await db.execute(`UPDATE "UserTenant" SET "tenantRole" = 'member' WHERE "userId" = 'staff'`)
+  assert.deepEqual(await read(), ['tenant_default', 'member', []], '角色收回，组织身份降低')
+  await db.execute(`INSERT INTO "UserRole" ("userId","roleId") VALUES ('staff','viewer')`)
+  assert.deepEqual((await read())[2], ['user:read'], '新分配的角色不用重新登录')
+  await db.execute(`DELETE FROM "UserTenant" WHERE "userId" = 'staff'`)
+  assert.deepEqual(await read(), [null, null, null], '移出组织')
+})
+
 test('failed replacement insert rolls back consumption of the old refresh token', async () => {
   await store.insertRefreshTokenRow({ plainToken: 'old', clientId: 'client', userId: 'user', scope,
     expiresAtIso: new Date(Date.now() + 60_000).toISOString() })
