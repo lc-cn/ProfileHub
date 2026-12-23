@@ -39,6 +39,8 @@ ProfileHub 用 [vinext](https://github.com/cloudflare/vinext) 构建成一个 Wo
    | 部署命令 | `pnpm run deploy:worker` |
    | 构建变量（加密） | `DATABASE_URL`、`DATABASE_AUTH_TOKEN`，供数据库迁移使用。读不回 `DATABASE_AUTH_TOKEN` 时，在 Turso 新建一个，旧的不要撤销 |
 
+   pnpm 和 Node.js 的版本由 `package.json` 的 `packageManager` 和 `.node-version` 决定，不用另设变量。
+
    运行时密钥和构建变量是两处不同的设置，构建时读不到运行时密钥。
 
 3. **在 workers.dev 地址上检查**：`/api/health` 返回 200；`/.well-known/openid-configuration` 的 `issuer` 仍是正式域名，`/.well-known/jwks.json` 与线上完全相同。登录、GitHub 和通行密钥绑定正式域名，在这个地址上不能完整测试。
