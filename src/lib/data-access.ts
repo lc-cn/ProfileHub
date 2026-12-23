@@ -1275,8 +1275,9 @@ async function releaseManagedAccount(tx: Transaction, userId: string) {
   await tx.execute({ sql: `UPDATE "User" SET "managedByTenantId" = NULL WHERE "id" = ?`, args: [userId] })
 }
 
-/** 改密或停用后，已接入项目不能再凭旧刷新令牌续期。 */
-async function revokeUserRefreshTokens(tx: Transaction, userId: string) {
+/** 改密或停用后，已接入项目不能再续期。还没兑换的授权码一并删除，否则仍能换到新的刷新令牌 */
+async function revokeUserGrants(tx: Transaction, userId: string) {
+  await tx.execute({ sql: `DELETE FROM "OAuth2AuthorizationCode" WHERE "userId" = ?`, args: [userId] })
   await tx.execute({
     sql: `UPDATE "OAuth2RefreshToken" SET "revokedAt" = ? WHERE "userId" = ? AND "revokedAt" IS NULL`,
     args: [nowIso(), userId],
@@ -1303,7 +1304,7 @@ export async function setAccountStatus(userId: string, active: boolean): Promise
       await tx.execute({ sql: `UPDATE "User" SET "platformDisabledAt" = ? WHERE "id" = ?`, args: [nowIso(), userId] })
       return 'changed'
     }
-    if (!active) await revokeUserRefreshTokens(tx, userId)
+    if (!active) await revokeUserGrants(tx, userId)
     await onStatusChange(tx, userId, active, String(rows[0].updatedAt))
     await tx.execute({
       sql: `UPDATE "User" SET "status" = ?, "platformDisabledAt" = ?, "credentialVersion" = "credentialVersion" + ?, "updatedAt" = ? WHERE "id" = ?`,
@@ -1402,7 +1403,7 @@ export async function updateUser(
       if (next.email !== current.email && await emailTaken(tx, next.email, id)) return 'email_taken' as const
       // 改密或停用后，已登录的会话和下游刷新令牌立即失效
       const revokeSessions = !!data.password || (current.status && !next.status)
-      if (revokeSessions) await revokeUserRefreshTokens(tx, id)
+      if (revokeSessions) await revokeUserGrants(tx, id)
       if (data.password) await dropRecoveryLinks(tx, id)
       if (next.status !== current.status) await onStatusChange(tx, id, next.status, current.updatedAt)
       await tx.execute({
@@ -1480,7 +1481,7 @@ async function revokeAdminPassword(tx: Transaction, userId: string, tenantId: st
     args: [nowIso(), userId, tenantId],
   })
   if (!rows[0]) return null
-  await revokeUserRefreshTokens(tx, userId)
+  await revokeUserGrants(tx, userId)
   await dropRecoveryLinks(tx, userId)
   return boolFromSql(rows[0].status) ? String(rows[0].email) : null
 }
@@ -1531,7 +1532,7 @@ async function writePassword(tx: Transaction, userId: string, newPassword: strin
     sql: `UPDATE "User" SET "password" = ?, "passwordFromEmail" = ?, "passwordSetByTenantId" = NULL, "credentialVersion" = "credentialVersion" + 1, "updatedAt" = ? WHERE "id" = ?`,
     args: [hashPassword(newPassword), fromEmail ? 1 : 0, nowIso(), userId],
   })
-  await revokeUserRefreshTokens(tx, userId)
+  await revokeUserGrants(tx, userId)
   await dropRecoveryLinks(tx, userId)
 }
 

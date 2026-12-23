@@ -526,12 +526,14 @@ test('leaving an organization ends the password its administrator set, but not o
 
   const untouched = await create('untouched')
   await q('INSERT INTO "OAuth2RefreshToken" (id,"tokenHash","clientId","userId","scope","expiresAt") VALUES (?,?,?,?,?,?)', ['rt', 'h', 'c', untouched, 'openid', '2999-01-01'])
+  await q('INSERT INTO "OAuth2AuthorizationCode" (id,code,"clientId","userId","redirectUri","scope","expiresAt") VALUES (?,?,?,?,?,?,?)', ['ac', 'x', 'c', untouched, 'https://r.test', 'openid', '2999-01-01'])
   await q(`INSERT INTO "UserTenant" ("userId","tenantId","tenantRole") VALUES (?,'t2','member')`, [untouched])
   assert.equal((await remove(untouched, 't2')).notifyEmail, null, '离开的不是设密码的组织')
   assert.deepEqual(await state(untouched), [true, 0])
   assert.equal((await remove(untouched)).notifyEmail, 'untouched@example.test')
   assert.deepEqual(await state(untouched), [false, 1])
   assert.ok((await q('SELECT "revokedAt" AS t FROM "OAuth2RefreshToken"')).rows[0].t)
+  assert.equal((await q('SELECT 1 FROM "OAuth2AuthorizationCode"')).rows.length, 0, '还没兑换的授权码也失效')
 
   const changed = await create('changed')
   await data.changeUserPassword(changed, 'my-own-password')
@@ -573,7 +575,16 @@ test('removing a member mails them only when mail works, and never locks them ou
   assert.equal(mails[0].to, 'second@example.test')
   assert.match(mails[0].text, /https:\/\/idp\.example\.test\/reset-password/)
   mailFails = true
-  await sendPasswordRevokedMail('second@example.test', '192.0.2.1')
+  await sendPasswordRevokedMail('second@example.test', 'alice')
+  mailFails = false
+
+  // 批量移出：每个人都收到，且不占用同一网络申请重设密码的名额
+  afterTasks = []
+  mails = []
+  for (let i = 0; i < 14; i++) assert.equal((await members.DELETE(req('DELETE'), ctx(await create(`bulk${i}`)))).status, 200)
+  for (const task of afterTasks) await task()
+  assert.equal(mails.length, 14)
+  assert.equal((await resetStart.POST(req('POST', { email: 'bulk0@example.test' }))).status, 200)
 })
 
 test('the upgrade marks only passwords known to come from an administrator', async () => {
