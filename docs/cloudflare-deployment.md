@@ -18,27 +18,16 @@ ProfileHub 用 [vinext](https://github.com/cloudflare/vinext) 构建成一个 Wo
 
 两边连接同一个数据库、使用同一组密钥，因此可以同时运行，切换前后会话都有效。
 
-1. **复制密钥**。在本机仓库根目录运行，值不会显示出来：
+1. **复制密钥**。Vercel 的 Secret（原 Sensitive）类型变量导不出来，`vercel env pull` 只会写入占位文字 `[SENSITIVE]`，只有构建和运行时能读到真实的值。因此由 Vercel 的生产构建直接写入 Cloudflare：
 
-   ```bash
-   pnpm install
-   pnpm exec wrangler login
-   vercel env pull .env.vercel --environment=production
-   pnpm worker:sync-secrets .env.vercel --dry-run
-   pnpm worker:sync-secrets .env.vercel
-   rm .env.vercel
-   ```
+   1. 在 Cloudflare 用“编辑 Cloudflare Workers”模板创建一个 API 令牌，只选这一个账户，有效期设为一天。
+   2. 在 Vercel 项目的**生产**环境变量里添加 `CLOUDFLARE_API_TOKEN`（Secret 类型）和 `CLOUDFLARE_ACCOUNT_ID`。
+   3. 重新部署 `main` 的最新生产部署。构建日志末尾出现“密钥已复制到 Cloudflare”即成功，日志只有变量名。复制失败不影响 Vercel 部署。
+   4. 删除 Vercel 上的 `CLOUDFLARE_API_TOKEN`，并在 Cloudflare 撤销这个令牌。
 
-   Vercel 的 Secret（原 Sensitive）类型变量读不回来，脚本会列出这些名字。处理方法：
+   不要重新生成密钥：换掉 `NEXTAUTH_SECRET`、`OAUTH_JWT_SECRET` 会让所有人重新登录，换掉 `SECRETS_ENCRYPTION_KEY` 会让已开启的验证器动态码全部失效，两边 `RATE_LIMIT_PEPPER` 不同会各自计算限流次数。
 
-   | 变量 | 办法 |
-   | --- | --- |
-   | `DATABASE_AUTH_TOKEN` | 在 Turso 新建一个令牌，旧的不要撤销 |
-   | `GITHUB_CLIENT_SECRET`、`SMTP_PASS` | 新建一个，旧的先保留 |
-   | `RATE_LIMIT_PEPPER` | 重新生成，只会让当前的限流计数清零 |
-   | `OAUTH_RSA_PRIVATE_KEY_B64` | 从生成时留下的本机备份取。没有备份时按 [更换签名密钥](oauth-better-auth.md) 操作，不能直接换 |
-   | `NEXTAUTH_SECRET`、`OAUTH_JWT_SECRET` | 必须与原来相同，否则所有人要重新登录 |
-   | `SECRETS_ENCRYPTION_KEY` | 必须与原来相同，否则已开启的验证器动态码全部失效 |
+   之后在 Vercel 修改了变量，需要同样再复制一次。
 
 2. **连接仓库**。在 Cloudflare 的 Workers 里打开 `profilehub`，Settings → Builds 连接本仓库：
 
@@ -48,7 +37,7 @@ ProfileHub 用 [vinext](https://github.com/cloudflare/vinext) 构建成一个 Wo
    | 非生产分支构建 | 关闭 |
    | 构建命令 | `pnpm run build:worker` |
    | 部署命令 | `pnpm run deploy:worker` |
-   | 构建变量（加密） | `DATABASE_URL`、`DATABASE_AUTH_TOKEN`，供数据库迁移使用 |
+   | 构建变量（加密） | `DATABASE_URL`、`DATABASE_AUTH_TOKEN`，供数据库迁移使用。读不回 `DATABASE_AUTH_TOKEN` 时，在 Turso 新建一个，旧的不要撤销 |
 
    运行时密钥和构建变量是两处不同的设置，构建时读不到运行时密钥。
 

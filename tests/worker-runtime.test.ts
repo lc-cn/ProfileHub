@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { generateKeyPairSync } from 'node:crypto'
 import { trustedRequest } from '../worker/request.ts'
 import { mailConfigured, MailSendError, sendMail } from '../src/lib/mailer.ts'
-import { planSecrets, requiredSecrets } from '../scripts/sync-worker-secrets.mjs'
+import { planSecrets, requiredSecrets, vercelBuildSkipReason } from '../scripts/sync-worker-secrets.mjs'
 
 const SMTP = ['SMTP_HOST', 'SMTP_FROM', 'SMTP_USER', 'SMTP_PASS'] as const
 afterEach(() => { mock.restoreAll(); for (const name of SMTP) delete process.env[name] })
@@ -64,4 +64,16 @@ test('复制密钥：缺少或格式不对时拒绝，PEM 私钥转成 Base64，
   assert.deepEqual([plan.blank, plan.ignored], [['GITHUB_CLIENT_SECRET'], ['OTHER']])
   const bad = planSecrets({ ...source, NEXTAUTH_SECRET: '', NEXTAUTH_URL: 'http://localhost:3000', RATE_LIMIT_PEPPER: 'short' })
   assert.deepEqual(bad.problems, ['缺少 NEXTAUTH_SECRET', 'NEXTAUTH_URL 不是 https 站点地址', 'RATE_LIMIT_PEPPER 不是 64 位十六进制'])
+
+  // vercel env pull 给 Secret 类型写的是占位文字，不能当成真实的值复制
+  const pulled = planSecrets({ ...source, NEXTAUTH_SECRET: '[SENSITIVE]', SMTP_PASS: '[SENSITIVE]' })
+  assert.deepEqual(pulled.problems, ['缺少 NEXTAUTH_SECRET'])
+  assert.deepEqual([...pulled.blank].sort(), ['GITHUB_CLIENT_SECRET', 'NEXTAUTH_SECRET', 'SMTP_PASS'])
+  assert.ok(!('SMTP_PASS' in pulled.secrets) && !('NEXTAUTH_SECRET' in pulled.secrets))
+})
+
+test('Vercel 构建只在生产环境且提供了 Cloudflare 令牌时复制密钥', () => {
+  assert.equal(vercelBuildSkipReason({ VERCEL_ENV: 'production', CLOUDFLARE_API_TOKEN: 't' }), undefined)
+  assert.ok(vercelBuildSkipReason({ VERCEL_ENV: 'preview', CLOUDFLARE_API_TOKEN: 't' }))
+  assert.ok(vercelBuildSkipReason({ VERCEL_ENV: 'production' }))
 })

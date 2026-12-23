@@ -2,10 +2,14 @@
  * 把 Vercel 生产环境变量复制到 Cloudflare Worker，让两边使用同一数据库和同一组密钥，
  * 切换后已登录的会话、两步验证和下游签名都继续有效。只输出变量名，不输出值。
  *
- *   vercel env pull .env.vercel --environment=production
- *   pnpm worker:sync-secrets .env.vercel --dry-run
- *   pnpm worker:sync-secrets .env.vercel
- *   rm .env.vercel
+ * Vercel 的 Secret 类型只有构建和运行时能读到，因此在 Vercel 的生产构建里运行（见 vercel.json）：
+ * 设置了 CLOUDFLARE_API_TOKEN 才会复制，失败不影响 Vercel 部署。
+ *
+ *   pnpm worker:sync-secrets --vercel-build
+ *
+ * 也可以从包含真实值的本机文件复制：
+ *
+ *   pnpm worker:sync-secrets <文件> [--dry-run]
  */
 import { spawnSync } from 'node:child_process'
 import { createPrivateKey } from 'node:crypto'
@@ -21,6 +25,8 @@ const OPTIONAL = [
   'OAUTH_JWT_SECRET', 'OAUTH_RSA_EXTRA_KEYS', 'OAUTH_RSA_KID', 'OIDC_EXTRA_POST_LOGOUT_REDIRECT_URIS', 'OIDC_EXTRA_REDIRECT_URIS',
   'REGISTRATION_OPEN', 'SMTP_FROM', 'SMTP_HOST', 'SMTP_PASS', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER',
 ]
+/** `vercel env pull` 写给 Secret 类型变量的占位文字，不是真实的值 */
+const PLACEHOLDER = '[SENSITIVE]'
 /** Vercel 自己写入的变量，应用不使用 */
 const PLATFORM = /^(VERCEL|TURBO|NX)(_|$)/
 
@@ -29,7 +35,10 @@ export function requiredSecrets(jsonc = readFileSync(CONFIG, 'utf8')) {
 }
 
 export function planSecrets(source, required = requiredSecrets()) {
-  const value = (name) => source[name]?.trim()
+  const value = (name) => {
+    const text = source[name]?.trim()
+    return text === PLACEHOLDER ? undefined : text
+  }
   const secrets = {}
   for (const name of [...required, ...OPTIONAL]) if (value(name)) secrets[name] = value(name)
   if (!secrets.OAUTH_RSA_PRIVATE_KEY_B64 && value('OAUTH_RSA_PRIVATE_KEY_PEM')) {
@@ -52,32 +61,65 @@ export function planSecrets(source, required = requiredSecrets()) {
   return {
     secrets,
     problems,
-    // Vercel 的 Secret 类型只能写入、不能读回，拉取时为空
+    // 为空，或只有占位文字
     blank: names.filter((name) => known.has(name) && !value(name)),
     ignored: names.filter((name) => !known.has(name) && !PLATFORM.test(name)),
   }
 }
 
-function main() {
-  const { values: options, positionals } = parseArgs({ allowPositionals: true, options: { 'dry-run': { type: 'boolean' } } })
-  if (positionals.length !== 1) {
-    console.error('用法：pnpm worker:sync-secrets <vercel env pull 得到的文件> [--dry-run]')
-    process.exit(1)
-  }
-  const { secrets, problems, blank, ignored } = planSecrets(dotenv.parse(readFileSync(positionals[0])))
+/** 不返回原因时表示应当复制 */
+export function vercelBuildSkipReason(env) {
+  if (env.VERCEL_ENV !== 'production') return '不是 Vercel 生产构建'
+  if (!env.CLOUDFLARE_API_TOKEN?.trim()) return '没有设置 CLOUDFLARE_API_TOKEN'
+}
+
+/** 返回是否成功 */
+function sync(source, { dryRun = false, listIgnored = true } = {}) {
+  const { secrets, problems, blank, ignored } = planSecrets(source)
   console.log(`将复制：${Object.keys(secrets).join('、') || '无'}`)
-  if (blank.length) console.log(`值为空（Vercel 的 Secret 类型读不回来，需要手动填写）：${blank.join('、')}`)
-  if (ignored.length) console.log(`应用不认识，未复制：${ignored.join('、')}`)
+  if (blank.length) console.log(`没有真实的值（Vercel 的 Secret 类型不能导出）：${blank.join('、')}`)
+  if (listIgnored && ignored.length) console.log(`应用不认识，未复制：${ignored.join('、')}`)
   if (problems.length) {
     console.error(`没有改动任何内容：\n- ${problems.join('\n- ')}`)
-    process.exit(1)
+    return false
   }
-  if (options['dry-run']) return console.log('试运行，没有改动任何内容。')
+  if (dryRun) {
+    console.log('试运行，没有改动任何内容。')
+    return true
+  }
   const result = spawnSync('pnpm', ['exec', 'wrangler', 'secret', 'bulk', '--name', 'profilehub'], {
     input: JSON.stringify(secrets),
     stdio: ['pipe', 'inherit', 'inherit'],
+    timeout: 120_000,
   })
-  process.exit(result.status ?? 1)
+  return result.status === 0
+}
+
+function main() {
+  const { values: options, positionals } = parseArgs({
+    allowPositionals: true,
+    options: { 'dry-run': { type: 'boolean' }, 'vercel-build': { type: 'boolean' } },
+  })
+  if (options['vercel-build']) {
+    const reason = vercelBuildSkipReason(process.env)
+    if (reason) return console.log(`跳过复制密钥到 Cloudflare：${reason}`)
+    // 线上仍由 Vercel 提供服务，复制失败不能让它的部署失败
+    let copied = false
+    try {
+      copied = sync(process.env, { listIgnored: false })
+    } catch {
+      copied = false
+    }
+    console.log(copied
+      ? '密钥已复制到 Cloudflare。请删除 Vercel 上的 CLOUDFLARE_API_TOKEN。'
+      : '密钥没有复制到 Cloudflare，原因见上方。Vercel 部署不受影响。')
+    return
+  }
+  if (positionals.length !== 1) {
+    console.error('用法：pnpm worker:sync-secrets --vercel-build，或 pnpm worker:sync-secrets <文件> [--dry-run]')
+    process.exit(1)
+  }
+  if (!sync(dotenv.parse(readFileSync(positionals[0])), { dryRun: options['dry-run'] })) process.exit(1)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main()
