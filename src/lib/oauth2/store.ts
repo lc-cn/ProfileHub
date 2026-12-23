@@ -173,6 +173,11 @@ async function pruneExpired(table: 'OAuth2AuthorizationCode' | 'OAuth2RefreshTok
   }
 }
 
+/** 授权码在库中的样子。前缀用来区分哈希和旧的明文，授权码本身不含冒号 */
+const CODE_HASH_PREFIX = 'sha256:'
+
+export const storedAuthorizationCode = (code: string) => `${CODE_HASH_PREFIX}${hashOpaqueToken(code)}`
+
 export async function insertAuthorizationCode(params: {
   code: string
   clientId: string
@@ -222,12 +227,15 @@ export type ConsumedCode = {
 export async function consumeAuthorizationCode(code: string, binding: {
   clientId: string; redirectUri: string; codeVerifier: string | null; requirePkce: boolean
 }): Promise<ConsumedCode | null> {
+  // 库里存的哈希不能直接当授权码使用
+  if (code.startsWith(CODE_HASH_PREFIX)) return null
   const db = getDb()
   const now = nowIso()
+  // 同时接受哈希和明文：更换版本期间，授权码可能由另一个版本签发
   const sel = await db.execute({
-    sql: `SELECT * FROM "OAuth2AuthorizationCode" WHERE "code" = ? AND "expiresAt" > ?
+    sql: `SELECT * FROM "OAuth2AuthorizationCode" WHERE "code" IN (?, ?) AND "expiresAt" > ?
           AND "clientId" = ? AND "redirectUri" = ?`,
-    args: [code, now, binding.clientId, binding.redirectUri],
+    args: [storedAuthorizationCode(code), code, now, binding.clientId, binding.redirectUri],
   })
   const row = sel.rows[0] as unknown as Record<string, unknown> | undefined
   if (!row) return null
