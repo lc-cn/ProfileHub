@@ -46,3 +46,9 @@ next-env.d.ts
 *.db-wal
 *.db-shm
 .env*.local
+
+# cloudflare
+/dist/
+/.vinext/
+/.wrangler/
+.dev.vars*

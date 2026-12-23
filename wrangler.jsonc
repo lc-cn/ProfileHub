@@ -1,0 +1,34 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "profilehub",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  // global_fetch_strictly_public：停用通知可能发往同一域名（zone）下的另一个 Worker。
+  // 不加这个标志，这类请求会绕过 Worker 路由直接打到源站。
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  // 只有域名的 DNS 记录开启 Cloudflare 代理（橙色云朵）后，路由才会生效；关闭代理就回到原来的服务器。
+  // 部署到自己的域名时改成对应的值。步骤见 docs/cloudflare-deployment.md
+  "routes": [{ "pattern": "profile.l2cl.link/*", "zone_name": "l2cl.link" }],
+  // 切换域名前用 workers.dev 地址验证，切换后改为 false
+  "workers_dev": true,
+  // 预览版本会用生产密钥和数据公开运行未合并的代码
+  "preview_urls": false,
+  "assets": { "directory": "dist/client", "not_found_handling": "none", "binding": "ASSETS" },
+  "observability": { "enabled": true, "redact_query_string": true },
+  // 一次登录要查询数据库多次，让 Worker 在靠近数据库的地方运行
+  "placement": { "mode": "smart" },
+  // 清理到期的角色，补发没有送达的停用通知
+  "triggers": { "crons": ["*/5 * * * *"] },
+  // 缺少任意一项都不能部署；用 `pnpm worker:sync-secrets` 从 Vercel 复制
+  "secrets": {
+    "required": [
+      "DATABASE_URL",
+      "DATABASE_AUTH_TOKEN",
+      "NEXTAUTH_URL",
+      "NEXTAUTH_SECRET",
+      "SECRETS_ENCRYPTION_KEY",
+      "RATE_LIMIT_PEPPER",
+      "OAUTH_RSA_PRIVATE_KEY_B64"
+    ]
+  }
+}

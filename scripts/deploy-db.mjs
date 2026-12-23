@@ -1,7 +1,8 @@
 /**
  * 部署时更新数据库：执行尚未执行的迁移，并为旧组织补齐控制台权限。可重复运行，已完成的步骤会跳过。
  *
- * Vercel 在构建成功后自动运行（见 vercel.json），且只在生产环境执行，预览部署不会改动数据库。
+ * Vercel 在构建成功后自动运行（见 vercel.json），Cloudflare 在部署命令里运行（`pnpm deploy:worker`）。
+ * 两边都只在生产环境执行，预览部署不会改动数据库；同时运行时后者等待前者完成。
  * 其他部署方式请在启动新版本前手动运行：pnpm run db:deploy
  */
 import './dotenv-config.mjs'
@@ -72,7 +73,8 @@ export async function deployDatabase(db, log = console.log) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  if (process.env.VERCEL && process.env.VERCEL_ENV !== 'production') {
+  const { VERCEL, VERCEL_ENV, WORKERS_CI, WORKERS_CI_BRANCH } = process.env
+  if ((VERCEL && VERCEL_ENV !== 'production') || (WORKERS_CI && WORKERS_CI_BRANCH !== 'main')) {
     console.log('非生产部署，跳过数据库更新')
   } else {
     const url = process.env.DATABASE_URL?.trim()

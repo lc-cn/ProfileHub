@@ -75,8 +75,9 @@ export function clearGithubFlow(req: NextRequest, res: NextResponse): void {
   res.cookies.set(COOKIE, '', { httpOnly: true, sameSite: 'lax', secure: sessionCookieSecure(req), path: COOKIE_PATH, maxAge: 0 })
 }
 
+/** 不跟随跳转：3xx 与其他非 2xx 一样当作失败。Workers 不支持 `redirect: 'error'` */
 async function github<T>(url: string, init: RequestInit): Promise<T> {
-  const res = await fetch(url, { ...init, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10_000) })
+  const res = await fetch(url, { ...init, redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(10_000) })
   if (!res.ok) throw new Error(`GitHub 返回 ${res.status}`)
   return (await res.json()) as T
 }
@@ -93,7 +94,7 @@ export async function fetchGithubProfile(code: string, verifier: string): Promis
   if (!app) throw new Error('未配置 GitHub 登录')
   const result = await github<{ access_token?: string; error?: string }>('https://github.com/login/oauth/access_token', {
     method: 'POST',
-    headers: { Accept: 'application/json' },
+    headers: { Accept: 'application/json', 'User-Agent': 'ProfileHub' },
     body: new URLSearchParams({
       client_id: app.id, client_secret: app.secret, code, redirect_uri: redirectUri(), code_verifier: verifier,
     }),
