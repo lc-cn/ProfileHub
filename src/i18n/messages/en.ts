@@ -411,7 +411,7 @@ export const en: Messages = {
     editTitle: "Edit account and access",
     assignRoles: "Access roles in this organization",
     noRoles: 'No roles available',
-    deleteConfirm: "Remove {{name}} from this organization? Membership and access roles here will be removed. Their account is kept: they can still sign in to apps open to all users, and you can invite them back.",
+    deleteConfirm: "Remove {{name}} from this organization? Membership and access roles here will be removed. Their account is kept: they can still sign in to apps open to all users, and you can invite them back. If an administrator of this organization set their password, it stops working and they get an email about setting a new one.",
     fetchFail: 'Failed to load users',
     updated: 'User updated',
     created: 'User created',
