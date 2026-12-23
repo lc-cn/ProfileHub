@@ -59,14 +59,14 @@ RATE_LIMIT_PEPPER=replace-with-another-64-hex-characters
 
 | 变量 | 作用 |
 | --- | --- |
-| `SMTP_HOST`、`SMTP_PORT`、`SMTP_SECURE`、`SMTP_USER`、`SMTP_PASS`、`SMTP_FROM` | 发送注册、邮箱验证、重设密码和两步验证恢复邮件。`SMTP_HOST` 与 `SMTP_FROM` 必填；端口用 `587`（默认）或 `465`，Vercel 不允许连接 `25`。连接必须支持 TLS |
+| `SMTP_HOST`、`SMTP_PORT`、`SMTP_SECURE`、`SMTP_USER`、`SMTP_PASS`、`SMTP_FROM` | 发送注册、邮箱验证、重设密码和两步验证恢复邮件。`SMTP_HOST` 与 `SMTP_FROM` 必填；端口用 `587`（默认）或 `465`，Vercel 不允许连接 `25`。连接必须支持 TLS。`SMTP_HOST` 为 `smtp.resend.com` 时改走 Resend 的 HTTPS 接口，`SMTP_PASS` 填 API key；Cloudflare Workers 上只支持这种方式 |
 | `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET` | GitHub 登录。在 GitHub 新建 OAuth App，回调地址填 `<NEXTAUTH_URL>/api/auth/github/callback` |
 | `REGISTRATION_OPEN` | 设为 `false` 关闭自助注册，包括 GitHub 首次登录建账号；已有账号照常登录。默认开放 |
 | `ALLOW_SELF_SERVICE_TENANT_CREATE` | 设为 `true` 允许任何人新建组织，设为 `false` 全部禁止。默认只有平台管理员可以 |
 
 ### 停用账号
 
-平台管理员在“平台总览”的“账号”中停用任意账号；组织管理员可以停用由本组织创建并管理的账号。停用后对方不能登录任何已接入的应用，填写了“停用通知地址”的应用会立即收到通知。没有送达的通知由后续请求顺带重试，`vercel.json` 中的每日任务（`/api/cron/logout-notices`）兜底。希望重试更及时，可以用外部定时器更频繁地访问这个地址，它不需要鉴权。
+平台管理员在“平台总览”的“账号”中停用任意账号；组织管理员可以停用由本组织创建并管理的账号。停用后对方不能登录任何已接入的应用，填写了“停用通知地址”的应用会立即收到通知。没有送达的通知由后续请求顺带重试，定时任务（`/api/cron/logout-notices`）兜底：Vercel 每天一次，Cloudflare 每 5 分钟一次。希望重试更及时，可以用外部定时器更频繁地访问这个地址，它不需要鉴权。
 
 ### 自助注册说明
 
@@ -91,7 +91,7 @@ pnpm dev
 
 ## 部署
 
-可构建后以 Node.js 运行，也可部署到 Vercel。数据库使用独立的 LibSQL 服务。
+可构建后以 Node.js 运行，也可部署到 Vercel 或 [Cloudflare Workers](docs/cloudflare-deployment.md)。数据库使用独立的 LibSQL 服务。
 
 ```bash
 pnpm build
@@ -176,6 +176,8 @@ UPDATE "User" SET "managedByTenantId" = '<组织 id>' WHERE "id" = '<确认归�
 | `pnpm lint` | ESLint 检查 |
 | `pnpm test` | 单元与协议测试 |
 | `pnpm test:oauth` | OAuth 服务端测试 |
+| `pnpm build:worker` | 构建 Cloudflare Workers 版本 |
+| `pnpm test:worker` | 在 Workers 运行环境里测试上一步的产物 |
 | `pnpm db:deploy` | 执行未完成的迁移并补齐控制台权限（部署时自动运行） |
 | `pnpm tenants:bootstrap` | 为已有组织补齐控制台权限（默认仅预览） |
 

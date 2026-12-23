@@ -26,3 +26,6 @@ jobs:
           DATABASE_AUTH_TOKEN: ci
           NEXTAUTH_SECRET: ci-build-secret-at-least-32-chars!!
         run: pnpm run build
+      - name: Build for Cloudflare Workers
+        run: pnpm run build:worker
+      - run: pnpm run test:worker

@@ -1,4 +1,5 @@
 import { createClient, type Client } from '@libsql/client'
+import { isWorkers } from '@/lib/runtime'
 
 const globalForDb = globalThis as unknown as { libsql?: Client }
 
@@ -18,6 +19,9 @@ export function getDb(): Client {
     url: requireLibsqlUrl(),
     authToken: process.env.DATABASE_AUTH_TOKEN,
   })
+  // Workers 不允许一个请求使用另一个请求创建的连接，复用会让后来的请求挂起。
+  // 那里的客户端只发 HTTP 请求，新建时不联网，没有额外开销
+  if (isWorkers) return client
   // 生产环境同样复用：每次新建客户端会丢失连接复用并持续占用资源
   globalForDb.libsql = client
   return client
