@@ -121,6 +121,18 @@ test('wrong credentials, redirect and verifier do not consume an authorization c
   assert.equal((await exchange('retry')).status, 400)
 })
 
+test('authorization codes stored in either form are accepted, but the stored hash is not a code', async () => {
+  const stored = store.storedAuthorizationCode('swap')
+  for (const form of [stored, 'swap']) {
+    await code('swap')
+    await db.execute({ sql: 'UPDATE "OAuth2AuthorizationCode" SET "code" = ?', args: [form] })
+    assert.equal((await exchange(stored)).status, 400)
+    assert.equal((await exchange(store.hashOpaqueToken('swap'))).status, 400)
+    assert.equal((await exchange('swap')).status, 200)
+    assert.equal((await exchange('swap')).status, 400)
+  }
+})
+
 test('concurrent authorization-code exchange has only one winner', async () => {
   await code('race')
   const responses = await Promise.all([exchange('race'), exchange('race')])
