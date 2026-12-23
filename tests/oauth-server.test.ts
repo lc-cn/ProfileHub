@@ -125,6 +125,7 @@ test('authorization codes stored in either form are accepted, but the stored has
   const stored = store.storedAuthorizationCode('swap')
   for (const form of [stored, 'swap']) {
     await code('swap')
+    assert.equal((await db.execute('SELECT "code" FROM "OAuth2AuthorizationCode"')).rows[0].code, stored)
     await db.execute({ sql: 'UPDATE "OAuth2AuthorizationCode" SET "code" = ?', args: [form] })
     assert.equal((await exchange(stored)).status, 400)
     assert.equal((await exchange(store.hashOpaqueToken('swap'))).status, 400)

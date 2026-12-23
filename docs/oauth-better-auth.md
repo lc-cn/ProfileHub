@@ -196,7 +196,7 @@ export const auth = betterAuth({
 
 - Discovery 宣告 RS256、JWKS、S256、query 响应模式，以及 basic/post/none 客户端认证。
 - 授权成功和错误回跳包含 RFC 9207 `iss`；同意页 POST 通过 303 变为客户端 GET 回调。Consent POST 校验 Origin。
-- 客户端认证先于授权码消费；code、client、redirect URI、PKCE 全部匹配后，原子删除保证只能兑换一次。
+- 授权码只存哈希。客户端认证先于授权码消费；code、client、redirect URI、PKCE 全部匹配后，原子删除保证只能兑换一次。
 - Refresh Token 轮换使用事务，旧值失效与新值入库同时成功。过期时间沿用首次签发时间；scope 只能缩减，不能扩大。
 - 再次使用已轮换 Token 会吊销其后续刷新令牌。没有并发重试宽限窗口；客户端应串行刷新，收到 invalid_grant 后重新登录。
 - `/oauth/revoke` 要求客户端身份且只处理该客户端的 Refresh Token 及后续轮换令牌。JWT Access Token 不支持即时吊销；显式 `token_type_hint=access_token` 返回 unsupported_token_type，已签发 Access Token 仍可使用到过期。

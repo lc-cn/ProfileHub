@@ -197,7 +197,7 @@ export async function insertAuthorizationCode(params: {
           VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
     args: [
       id,
-      params.code,
+      storedAuthorizationCode(params.code),
       params.clientId,
       params.userId,
       params.redirectUri,
@@ -231,7 +231,7 @@ export async function consumeAuthorizationCode(code: string, binding: {
   if (code.startsWith(CODE_HASH_PREFIX)) return null
   const db = getDb()
   const now = nowIso()
-  // 同时接受哈希和明文：更换版本期间，授权码可能由另一个版本签发
+  // 仍接受明文：切换到这个版本时，之前签发的授权码最长还有 60 分钟有效
   const sel = await db.execute({
     sql: `SELECT * FROM "OAuth2AuthorizationCode" WHERE "code" IN (?, ?) AND "expiresAt" > ?
           AND "clientId" = ? AND "redirectUri" = ?`,
