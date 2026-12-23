@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS "User" (
     "managedByTenantId" TEXT,
     "platformDisabledAt" DATETIME,
     "passwordFromEmail" BOOLEAN NOT NULL DEFAULT false,
+    "passwordSetByTenantId" TEXT,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -319,6 +320,8 @@ CREATE TABLE IF NOT EXISTS "WebAuthnCredential" (
     "transports" TEXT,
     "canLogin" INTEGER NOT NULL DEFAULT 0,
     "canMfa" INTEGER NOT NULL DEFAULT 0,
+    "requiresUserVerification" BOOLEAN NOT NULL DEFAULT false,
+    "userVerifiedAt" DATETIME,
     "label" TEXT,
     "createdAt" TEXT NOT NULL DEFAULT (datetime('now')),
     CONSTRAINT "WebAuthnCredential_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE

@@ -14,6 +14,10 @@ import {
 } from '@/lib/governance-policy'
 import { governanceForbiddenResponse, requireActorTenantRole } from '@/lib/governance-server'
 import { sendNoticesNow } from '@/lib/logout-notices'
+import { clientIpFromHeaders } from '@/lib/client-ip'
+import { mailConfigured } from '@/lib/mailer'
+import { sendPasswordRevokedMail } from '@/lib/removed-member-mail'
+import { runAfter } from '@/lib/run-after'
 import { PermissionCodes } from '@/lib/permission-codes'
 import { guardTenantRbac } from '@/lib/rbac-server'
 import { updateUserBody, parseJsonBody } from '@/lib/request-schemas'
@@ -124,7 +128,8 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     const rbac = await guardTenantRbac(session, tenantRes, PermissionCodes.USER_DELETE, request)
     if (rbac) return rbac
 
-    await removeUserFromTenant(tenantRes, id, actor)
+    const { notifyEmail } = await removeUserFromTenant(tenantRes, id, actor, { revokePassword: mailConfigured() })
+    if (notifyEmail) runAfter(() => sendPasswordRevokedMail(notifyEmail, clientIpFromHeaders(request.headers)))
     return NextResponse.json({ message: '已从当前租户移除' })
   } catch (error) {
     console.error(error)

@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
       attestationType: 'none',
       authenticatorSelection: {
         residentKey: 'preferred',
-        userVerification: 'preferred',
+        userVerification: 'required',
       },
     })
 
