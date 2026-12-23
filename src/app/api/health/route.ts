@@ -28,6 +28,8 @@ export async function GET() {
       'SELECT "expiresAt" FROM "UserRole" LIMIT 1',
       'SELECT "permissionManifestJson" FROM "Application" LIMIT 1',
       'SELECT "disabledAt" FROM "Permission" LIMIT 1',
+      'SELECT "passwordSetByTenantId" FROM "User" LIMIT 1',
+      'SELECT "requiresUserVerification" FROM "WebAuthnCredential" LIMIT 1',
     ])),
     check(async () => { getOAuthIssuer(); await oauthSigningAlgsSupported() }),
     // 缺少 pepper 时登录限流会放行，必须在部署检查中暴露出来

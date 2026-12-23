@@ -2,7 +2,7 @@ import { generateAuthenticationOptions, verifyAuthenticationResponse } from '@si
 import type { AuthenticationResponseJSON, AuthenticatorTransportFuture } from '@simplewebauthn/types'
 import {
   insertWebAuthnChallenge,
-  updateWebAuthnCredentialCounter,
+  recordWebAuthnUse,
   type getWebAuthnCredentialByCredentialId,
   type WebAuthnChallengeKind,
 } from '@/lib/security-data-access'
@@ -42,7 +42,9 @@ export async function createPasskeyChallenge(params: {
   return { options, challengeId }
 }
 
-/** 核对通行密钥签名并更新计数。调用方须先确认凭据属于该用户、用途相符，并已用掉挑战 */
+/**
+ * 核对通行密钥签名并更新计数。调用方须先确认凭据属于该用户、用途相符，并已用掉挑战。
+ * 注册时验证过指纹或 PIN 的通行密钥，这里总是要求验证 */
 export async function verifyPasskeyAssertion(
   row: NonNullable<Awaited<ReturnType<typeof getWebAuthnCredentialByCredentialId>>>,
   response: AuthenticationResponseJSON,
@@ -60,13 +62,13 @@ export async function verifyPasskeyAssertion(
       counter: row.counter,
       transports: parseTransports(row.transports),
     },
-    requireUserVerification,
+    requireUserVerification: requireUserVerification || row.requiresUserVerification,
   }).catch((e) => {
     // 内容残缺或签名不符时库会抛错
     console.warn('[passkey]', e)
     return null
   })
   if (!result?.verified) return false
-  await updateWebAuthnCredentialCounter(row.credentialId, result.authenticationInfo.newCounter)
+  await recordWebAuthnUse(row.credentialId, result.authenticationInfo.newCounter, result.authenticationInfo.userVerified)
   return true
 }

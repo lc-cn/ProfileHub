@@ -1254,8 +1254,8 @@ export async function createUser(input: {
   const created = await withWriteTx(async (tx) => {
     if (await emailTaken(tx, input.email)) return false
     await tx.execute({
-      sql: `INSERT INTO "User" ("id","name","email","emailVerified","image","password","avatar","status","managedByTenantId","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-      args: [id, input.name, input.email, null, null, passwordToStore, input.avatar ?? null, st, input.tenantId, t, t],
+      sql: `INSERT INTO "User" ("id","name","email","emailVerified","image","password","avatar","status","managedByTenantId","passwordSetByTenantId","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      args: [id, input.name, input.email, null, null, passwordToStore, input.avatar ?? null, st, input.tenantId, passwordToStore ? input.tenantId : null, t, t],
     })
     await tx.execute({
       sql: `INSERT INTO "UserTenant" ("userId","tenantId","tenantRole","createdAt") VALUES (?,?,?,?)`,
@@ -1275,8 +1275,9 @@ async function releaseManagedAccount(tx: Transaction, userId: string) {
   await tx.execute({ sql: `UPDATE "User" SET "managedByTenantId" = NULL WHERE "id" = ?`, args: [userId] })
 }
 
-/** 改密或停用后，已接入项目不能再凭旧刷新令牌续期。 */
-async function revokeUserRefreshTokens(tx: Transaction, userId: string) {
+/** 改密或停用后，已接入项目不能再续期。还没兑换的授权码一并删除，否则仍能换到新的刷新令牌 */
+async function revokeUserGrants(tx: Transaction, userId: string) {
+  await tx.execute({ sql: `DELETE FROM "OAuth2AuthorizationCode" WHERE "userId" = ?`, args: [userId] })
   await tx.execute({
     sql: `UPDATE "OAuth2RefreshToken" SET "revokedAt" = ? WHERE "userId" = ? AND "revokedAt" IS NULL`,
     args: [nowIso(), userId],
@@ -1303,7 +1304,7 @@ export async function setAccountStatus(userId: string, active: boolean): Promise
       await tx.execute({ sql: `UPDATE "User" SET "platformDisabledAt" = ? WHERE "id" = ?`, args: [nowIso(), userId] })
       return 'changed'
     }
-    if (!active) await revokeUserRefreshTokens(tx, userId)
+    if (!active) await revokeUserGrants(tx, userId)
     await onStatusChange(tx, userId, active, String(rows[0].updatedAt))
     await tx.execute({
       sql: `UPDATE "User" SET "status" = ?, "platformDisabledAt" = ?, "credentialVersion" = "credentialVersion" + ?, "updatedAt" = ? WHERE "id" = ?`,
@@ -1402,7 +1403,7 @@ export async function updateUser(
       if (next.email !== current.email && await emailTaken(tx, next.email, id)) return 'email_taken' as const
       // 改密或停用后，已登录的会话和下游刷新令牌立即失效
       const revokeSessions = !!data.password || (current.status && !next.status)
-      if (revokeSessions) await revokeUserRefreshTokens(tx, id)
+      if (revokeSessions) await revokeUserGrants(tx, id)
       if (data.password) await dropRecoveryLinks(tx, id)
       if (next.status !== current.status) await onStatusChange(tx, id, next.status, current.updatedAt)
       await tx.execute({
@@ -1410,9 +1411,11 @@ export async function updateUser(
         sql: `UPDATE "User" SET "emailVerified"=CASE WHEN "email"=? AND ?=0 THEN "emailVerified" ELSE NULL END,
                 "name"=?, "email"=?, "avatar"=?, "status"=?, "password"=COALESCE(?, "password"),
                 "passwordFromEmail"=CASE WHEN ?=1 THEN 0 ELSE "passwordFromEmail" END,
+                "passwordSetByTenantId"=CASE WHEN ?=1 THEN ? ELSE "passwordSetByTenantId" END,
                 "credentialVersion"="credentialVersion"+?, "updatedAt"=? WHERE "id"=?`,
         args: [next.email, data.password && actorUserId !== id ? 1 : 0, next.name, next.email, next.avatar, next.status ? 1 : 0,
-          data.password ? hashPassword(data.password) : null, data.password ? 1 : 0, revokeSessions ? 1 : 0, nowIso(), id],
+          data.password ? hashPassword(data.password) : null, data.password ? 1 : 0,
+          data.password ? 1 : 0, actorUserId === id ? null : tenantId, revokeSessions ? 1 : 0, nowIso(), id],
       })
     }
     if (data.tenantRole) {
@@ -1432,9 +1435,14 @@ export async function updateUser(
 /**
  * 从当前租户移除成员。账号始终保留，即使不再属于任何组织：
  * `sub` 不变，重新加入后已接入项目的数据仍能对应。彻底删除账号由本人注销完成。
+ *
+ * `revokePassword` 时，本组织管理员设的密码同时作废，并返回需要通知的邮箱；本人自己设的密码不受影响。
+ * 只在能发信时使用，否则本人没有办法设置新密码。
  */
-export async function removeUserFromTenant(tenantId: string, userId: string, actor?: RoleActor) {
-  await withWriteTx(async (tx) => {
+export async function removeUserFromTenant(
+  tenantId: string, userId: string, actor?: RoleActor, { revokePassword = false } = {}
+): Promise<{ notifyEmail: string | null }> {
+  return withWriteTx(async (tx) => {
     await tx.batch(expiredGrantSweep())
     const held = await tx.execute({
       sql: `SELECT r."id", r."name", a."id" AS "applicationId", a."name" AS "applicationName" FROM "UserRole" ur
@@ -1461,7 +1469,21 @@ export async function removeUserFromTenant(tenantId: string, userId: string, act
       args: [userId, tenantId],
     })
     await releaseManagedAccount(tx, userId)
+    return { notifyEmail: revokePassword ? await revokeAdminPassword(tx, userId, tenantId) : null }
   })
+}
+
+/** 作废某组织管理员设的密码，并结束该账号的全部登录。返回可通知的邮箱 */
+async function revokeAdminPassword(tx: Transaction, userId: string, tenantId: string): Promise<string | null> {
+  const { rows } = await tx.execute({
+    sql: `UPDATE "User" SET "password" = NULL, "passwordSetByTenantId" = NULL, "credentialVersion" = "credentialVersion" + 1, "updatedAt" = ?
+          WHERE "id" = ? AND "passwordSetByTenantId" = ? RETURNING "email","status"`,
+    args: [nowIso(), userId, tenantId],
+  })
+  if (!rows[0]) return null
+  await revokeUserGrants(tx, userId)
+  await dropRecoveryLinks(tx, userId)
+  return boolFromSql(rows[0].status) ? String(rows[0].email) : null
 }
 
 /** 完全删除用户（个人注销等） */
@@ -1507,10 +1529,10 @@ export async function changeUserPassword(userId: string, newPassword: string) {
 /** 改密后，已登录的会话、下游刷新令牌和还没使用的重设、恢复链接都失效 */
 async function writePassword(tx: Transaction, userId: string, newPassword: string, fromEmail = false) {
   await tx.execute({
-    sql: `UPDATE "User" SET "password" = ?, "passwordFromEmail" = ?, "credentialVersion" = "credentialVersion" + 1, "updatedAt" = ? WHERE "id" = ?`,
+    sql: `UPDATE "User" SET "password" = ?, "passwordFromEmail" = ?, "passwordSetByTenantId" = NULL, "credentialVersion" = "credentialVersion" + 1, "updatedAt" = ? WHERE "id" = ?`,
     args: [hashPassword(newPassword), fromEmail ? 1 : 0, nowIso(), userId],
   })
-  await revokeUserRefreshTokens(tx, userId)
+  await revokeUserGrants(tx, userId)
   await dropRecoveryLinks(tx, userId)
 }
 

@@ -103,6 +103,21 @@ export function mailLimits(email: string, ip: string, kind: 'verify' | 'recovery
   ]
 }
 
+/**
+ * 移出成员的通知。按操作者而不是来源 IP 计数：批量移出时每个人都要收到，
+ * 也不能用完同一网络里其他人申请重设密码的名额。
+ */
+export function removedMemberMailLimits(email: string, actorId: string): RequestLimit[] {
+  const to = email.toLowerCase()
+  return [
+    { name: 'mail-removed-actor', parts: [actorId], max: 60, windowSec: WINDOW_SEC },
+    { name: 'mail-removed-actor-day', parts: [actorId], max: 300, windowSec: DAY },
+    { name: 'mail-removed', parts: [to], max: 3, windowSec: WINDOW_SEC },
+    { name: 'mail-removed-day', parts: [to], max: 8, windowSec: DAY },
+    { name: 'mail-all', parts: [], max: 100, windowSec: WINDOW_SEC },
+  ]
+}
+
 export function newAccountLimits(ip: string): RequestLimit[] {
   return [
     { name: 'register-ip-day', parts: [ip], max: 20, windowSec: DAY },

@@ -45,6 +45,8 @@ const password = await import('../src/app/api/profile/password/route.ts')
 const emailRequest = await import('../src/app/api/profile/email/request/route.ts')
 const emailConfirm = await import('../src/app/api/profile/email/confirm/route.ts')
 const passkeyOptions = await import('../src/app/api/webauthn/register/options/route.ts')
+const passkeyRegister = await import('../src/app/api/webauthn/register/verify/route.ts')
+const members = await import('../src/app/api/users/[id]/route.ts')
 const passkey = await import('../src/app/api/webauthn/credentials/[id]/route.ts')
 const loginOptions = await import('../src/app/api/auth/passkey/login-options/route.ts')
 const loginVerify = await import('../src/app/api/auth/passkey/login-verify/route.ts')
@@ -60,6 +62,7 @@ const totpPrepare = await import('../src/app/api/security/mfa/totp/prepare/route
 const tenants = await import('../src/app/api/tenants/route.ts')
 const data = await import('../src/lib/data-access.ts')
 const security = await import('../src/lib/security-data-access.ts')
+const { sendPasswordRevokedMail } = await import('../src/lib/removed-member-mail.ts')
 const { createEmailToken } = await import('../src/lib/email-token.ts')
 const { hashPassword, verifyLoginPassword } = await import('../src/lib/password.ts')
 const { mailLimits, newAccountLimits, reserveRequest } = await import('../src/lib/failure-limit.ts')
@@ -483,6 +486,114 @@ test('linking GitHub needs the owner, stays with whoever started it, and keeps o
   assert.equal((await passkey.DELETE(req('DELETE'), ctx('login'))).status, 409)
   assert.equal((await passkey.PATCH(req('PATCH', { canLogin: false }), ctx('login'))).status, 409)
   assert.equal((await passkey.DELETE(req('DELETE'), ctx('mfa-only'))).status, 200)
+})
+
+test('new passkeys must verify a fingerprint or PIN every time, older ones are only recorded', async () => {
+  as('alice')
+  const key = signingPasskey('bmV3LWtleQ', issuer)
+  const register = async (verified: boolean) => {
+    const { options, challengeId } = await (await passkeyOptions.POST(req('POST', { canLogin: true, password: 'alice-password' }))).json()
+    assert.equal(options.authenticatorSelection.userVerification, 'required')
+    return (await passkeyRegister.POST(req('POST', { challengeId, credential: key.register(options.challenge, verified) }))).status
+  }
+  assert.equal(await register(false), 400)
+  assert.equal((await q('SELECT 1 FROM "WebAuthnCredential" WHERE "userId" = ?', ['alice'])).rows.length, 0)
+  assert.equal(await register(true), 200)
+  const signOld = await addSigningPasskey('b2xkLWtleQ', 'bob')
+  const login = async (id: string, credential: (challenge: string) => object) => {
+    const { options, challengeId } = await (await loginOptions.POST(req('POST', { email: `${id}@example.test` }))).json()
+    return (await loginVerify.POST(req('POST', { challengeId, credential: credential(options.challenge) }))).status
+  }
+  const seen = async (id: string) => (await q('SELECT "userVerifiedAt" AS t FROM "WebAuthnCredential" WHERE "userId" = ?', [id])).rows[0].t
+  assert.deepEqual([await login('alice', (c) => key.sign(c, false)), await login('alice', (c) => key.sign(c))], [400, 200])
+  assert.equal(await login('bob', (c) => signOld(c, false)), 200)
+  assert.equal(await seen('bob'), null)
+  assert.equal(await login('bob', (c) => signOld(c)), 200)
+  assert.ok(await seen('bob'))
+  assert.equal(await login('bob', (c) => signOld(c, false)), 200, '存量通行密钥不因用过一次指纹就被要求')
+})
+
+test('leaving an organization ends the password its administrator set, but not one the person chose', async () => {
+  await q(`INSERT OR IGNORE INTO "Tenant" (id,name,slug) VALUES ('t1','One','one'),('t2','Two','two')`)
+  await q(`INSERT INTO "UserTenant" ("userId","tenantId","tenantRole") VALUES ('alice','t1','owner')`)
+  const actor = { userId: 'alice' }
+  const create = async (name: string) => (await data.createUser({ tenantId: 't1', name, email: `${name}@example.test`, password: 'set-by-admin' }, actor))!.id
+  const state = async (id: string) => {
+    const row = (await q('SELECT "password","credentialVersion" AS v FROM "User" WHERE id = ?', [id])).rows[0]
+    return [row.password !== null, Number(row.v)]
+  }
+  const remove = async (id: string, tenant = 't1') => data.removeUserFromTenant(tenant, id, actor, { revokePassword: true })
+
+  const untouched = await create('untouched')
+  await q('INSERT INTO "OAuth2RefreshToken" (id,"tokenHash","clientId","userId","scope","expiresAt") VALUES (?,?,?,?,?,?)', ['rt', 'h', 'c', untouched, 'openid', '2999-01-01'])
+  await q('INSERT INTO "OAuth2AuthorizationCode" (id,code,"clientId","userId","redirectUri","scope","expiresAt") VALUES (?,?,?,?,?,?,?)', ['ac', 'x', 'c', untouched, 'https://r.test', 'openid', '2999-01-01'])
+  await q(`INSERT INTO "UserTenant" ("userId","tenantId","tenantRole") VALUES (?,'t2','member')`, [untouched])
+  assert.equal((await remove(untouched, 't2')).notifyEmail, null, '离开的不是设密码的组织')
+  assert.deepEqual(await state(untouched), [true, 0])
+  assert.equal((await remove(untouched)).notifyEmail, 'untouched@example.test')
+  assert.deepEqual(await state(untouched), [false, 1])
+  assert.ok((await q('SELECT "revokedAt" AS t FROM "OAuth2RefreshToken"')).rows[0].t)
+  assert.equal((await q('SELECT 1 FROM "OAuth2AuthorizationCode"')).rows.length, 0, '还没兑换的授权码也失效')
+
+  const changed = await create('changed')
+  await data.changeUserPassword(changed, 'my-own-password')
+  assert.equal((await remove(changed)).notifyEmail, null)
+  assert.deepEqual(await state(changed), [true, 1])
+
+  // 本人改过后，管理员又重设
+  const again = await create('again')
+  await data.changeUserPassword(again, 'my-own-password')
+  assert.ok((await data.updateUser(again, 't1', { name: 'again', email: 'again@example.test', password: 'set-by-admin' }, 'alice')).ok)
+  assert.ok((await data.updateUser(again, 't1', { name: 'renamed', email: 'again@example.test' }, 'alice')).ok)
+  assert.equal((await remove(again)).notifyEmail, 'again@example.test')
+
+  const disabled = await create('disabled')
+  await q('UPDATE "User" SET "status" = 0 WHERE id = ?', [disabled])
+  assert.equal((await remove(disabled)).notifyEmail, null, '已停用的账号不发邮件')
+  assert.equal((await state(disabled))[0], false)
+})
+
+test('removing a member mails them only when mail works, and never locks them out without it', async () => {
+  await q(`INSERT OR IGNORE INTO "Tenant" (id,name,slug) VALUES ('t1','One','one')`)
+  await q(`INSERT INTO "UserTenant" ("userId","tenantId","tenantRole") VALUES ('alice','t1','owner')`)
+  const { bootstrapMissingConsoles } = await import('../src/lib/console-bootstrap.ts')
+  await bootstrapMissingConsoles(db, { apply: true })
+  as('alice', { currentTenantId: 't1', tenantRole: 'owner' })
+  const create = async (name: string) => (await data.createUser({ tenantId: 't1', name, email: `${name}@example.test`, password: 'set-by-admin' }, { userId: 'alice' }))!.id
+  const canSignIn = async (id: string) => (await q('SELECT "password" AS p FROM "User" WHERE id = ?', [id])).rows[0].p !== null
+
+  mailOn = false
+  const first = await create('first')
+  assert.equal((await members.DELETE(req('DELETE'), ctx(first))).status, 200)
+  assert.deepEqual([afterTasks.length, await canSignIn(first)], [0, true])
+  mailOn = true
+  const second = await create('second')
+  const res = await members.DELETE(req('DELETE'), ctx(second))
+  assert.equal(res.status, 200, await res.clone().text())
+  assert.deepEqual([afterTasks.length, await canSignIn(second)], [1, false])
+  await afterTasks[0]()
+  assert.equal(mails[0].to, 'second@example.test')
+  assert.match(mails[0].text, /https:\/\/idp\.example\.test\/reset-password/)
+  mailFails = true
+  await sendPasswordRevokedMail('second@example.test', 'alice')
+  mailFails = false
+
+  // 批量移出：每个人都收到，且不占用同一网络申请重设密码的名额
+  afterTasks = []
+  mails = []
+  for (let i = 0; i < 14; i++) assert.equal((await members.DELETE(req('DELETE'), ctx(await create(`bulk${i}`)))).status, 200)
+  for (const task of afterTasks) await task()
+  assert.equal(mails.length, 14)
+  assert.equal((await resetStart.POST(req('POST', { email: 'bulk0@example.test' }))).status, 200)
+})
+
+test('the upgrade marks only passwords known to come from an administrator', async () => {
+  const add = (id: string, tenant: string | null, version: number, password: string | null) =>
+    q('INSERT INTO "User" (id,name,email,password,"managedByTenantId","credentialVersion") VALUES (?,?,?,?,?,?)', [id, id, `${id}@x.test`, password, tenant, version])
+  await add('initial', 't1', 0, 'x'); await add('changed', 't1', 1, 'x'); await add('own', null, 0, 'x'); await add('none', 't1', 0, null)
+  const sql = await readFile(new URL('../sql/migrations/020_password_origin_and_passkey_uv.sql', import.meta.url), 'utf8')
+  await q(sql.split(';').find((s) => s.includes('UPDATE "User"'))!)
+  assert.deepEqual((await q('SELECT id FROM "User" WHERE "passwordSetByTenantId" IS NOT NULL')).rows.map((r) => r.id), ['initial'])
 })
 
 test('changing sign-in methods needs the password, or a recent sign-in for accounts without one', async () => {

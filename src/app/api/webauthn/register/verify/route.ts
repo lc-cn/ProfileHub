@@ -53,11 +53,15 @@ export async function POST(req: NextRequest) {
       expectedChallenge: consumed.challenge,
       expectedOrigin: getWebAuthnExpectedOrigin(),
       expectedRPID: getWebAuthnRpId(),
-      requireUserVerification: false,
+      requireUserVerification: true,
+    }).catch((e) => {
+      // 内容残缺，或设备没有验证指纹或 PIN 时库会抛错
+      console.warn('[passkey-register]', e)
+      return null
     })
 
-    if (!verified.verified || !verified.registrationInfo) {
-      return NextResponse.json({ error: 'Passkey 注册验证失败' }, { status: 400 })
+    if (!verified?.verified || !verified.registrationInfo) {
+      return NextResponse.json({ error: '通行密钥添加失败。请使用已设置指纹、面容或 PIN 的设备', code: 'passkey_rejected' }, { status: 400 })
     }
 
     const info = verified.registrationInfo

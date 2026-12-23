@@ -136,11 +136,13 @@ export async function getWebAuthnCredentialByCredentialId(credentialId: string) 
     transports: row.transports == null ? null : String(row.transports),
     canLogin: boolFromSql(row.canLogin),
     canMfa: boolFromSql(row.canMfa),
+    requiresUserVerification: boolFromSql(row.requiresUserVerification),
     label: row.label == null ? null : String(row.label),
     createdAt: String(row.createdAt),
   }
 }
 
+/** 登记新的通行密钥。调用方须已确认注册时验证过指纹或 PIN，以后每次使用都会要求 */
 export async function insertWebAuthnCredential(params: {
   userId: string
   credentialId: string
@@ -155,8 +157,8 @@ export async function insertWebAuthnCredential(params: {
   const id = newId()
   await db.execute({
     sql: `INSERT INTO "WebAuthnCredential"
-          ("id","userId","credentialId","publicKey","counter","transports","canLogin","canMfa","label","createdAt")
-          VALUES (?,?,?,?,?,?,?,?,?,datetime('now'))`,
+          ("id","userId","credentialId","publicKey","counter","transports","canLogin","canMfa","label","requiresUserVerification","userVerifiedAt","createdAt")
+          VALUES (?,?,?,?,?,?,?,?,?,1,?,datetime('now'))`,
     args: [
       id,
       params.userId,
@@ -167,6 +169,7 @@ export async function insertWebAuthnCredential(params: {
       params.canLogin ? 1 : 0,
       params.canMfa ? 1 : 0,
       params.label,
+      nowIso(),
     ],
   })
   return id
@@ -241,11 +244,12 @@ export async function unlinkGithub(userId: string): Promise<LoginMethodChange> {
   })
 }
 
-export async function updateWebAuthnCredentialCounter(credentialId: string, counter: number): Promise<void> {
+/** 记录一次成功的使用；`userVerified` 表示这次验证了指纹或 PIN */
+export async function recordWebAuthnUse(credentialId: string, counter: number, userVerified: boolean): Promise<void> {
   const db = getDb()
   await db.execute({
-    sql: `UPDATE "WebAuthnCredential" SET "counter" = ? WHERE "credentialId" = ?`,
-    args: [counter, credentialId],
+    sql: `UPDATE "WebAuthnCredential" SET "counter" = ?, "userVerifiedAt" = COALESCE(?, "userVerifiedAt") WHERE "credentialId" = ?`,
+    args: [counter, userVerified ? nowIso() : null, credentialId],
   })
 }
 
